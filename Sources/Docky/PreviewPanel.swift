@@ -12,6 +12,9 @@ final class PreviewPanel {
     private var panel: NSPanel?
     private var hosting: NSHostingView<PreviewStrip>?
     private var shownPID: pid_t = 0
+    private var iconFrame: CGRect = .zero
+    private var dismissTimer: Timer?
+    private var pointerMisses = 0
 
     var isVisible: Bool { panel?.isVisible ?? false }
 
@@ -64,6 +67,37 @@ final class PreviewPanel {
         let origin = position(size: size, iconFrame: iconFrame)
         panel.setFrame(CGRect(origin: origin, size: size), display: true)
         panel.orderFrontRegardless()
+
+        self.iconFrame = iconFrame
+        startDismissWatch()
+    }
+
+    /// The Dock reliably tells us when the pointer moves between icons, but
+    /// not always when it leaves the Dock altogether — so a shown panel can
+    /// outlive the hover that caused it. While visible (and only then), poll
+    /// the pointer: outside both the panel and the icon for two consecutive
+    /// ticks (~300 ms) means the user has moved on.
+    private func startDismissWatch() {
+        pointerMisses = 0
+        guard dismissTimer == nil else { return }
+        dismissTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkPointer() }
+        }
+    }
+
+    private func checkPointer() {
+        guard let panel, panel.isVisible else { return }
+        let mouse = NSEvent.mouseLocation
+        // Inset generously: the corridor between icon and panel must not
+        // count as "outside" while the pointer travels it.
+        let overPanel = panel.frame.insetBy(dx: -24, dy: -24).contains(mouse)
+        let overIcon = iconFrame.insetBy(dx: -16, dy: -16).contains(mouse)
+        if overPanel || overIcon {
+            pointerMisses = 0
+        } else {
+            pointerMisses += 1
+            if pointerMisses >= 2 { hide() }
+        }
     }
 
     /// Update contents in place if the panel is still showing the same app.
@@ -80,6 +114,9 @@ final class PreviewPanel {
     func hide() {
         panel?.orderOut(nil)
         shownPID = 0
+        dismissTimer?.invalidate()
+        dismissTimer = nil
+        pointerMisses = 0
     }
 
     private func refreshSoon(app: NSRunningApplication, iconFrame: CGRect) {
