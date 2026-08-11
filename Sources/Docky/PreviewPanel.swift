@@ -11,16 +11,31 @@ final class PreviewPanel {
 
     private var panel: NSPanel?
     private var hosting: NSHostingView<PreviewStrip>?
+    private var shownPID: pid_t = 0
 
-    func show(app: NSRunningApplication, windows: [WindowCapture.CapturedWindow],
+    var isVisible: Bool { panel?.isVisible ?? false }
+
+    func show(app: NSRunningApplication, windows: [WindowSnapshot],
               nearIconFrame iconFrame: CGRect) {
+        shownPID = app.processIdentifier
         let content = PreviewStrip(
             appName: app.localizedName ?? "",
             appIcon: app.icon,
             windows: windows,
-            onSelect: { window in
-                WindowCapture.focus(window, app: app)
-                self.hide()
+            thumbnail: { HandleTable.shared.image(for: $0) },
+            onSelect: { [weak self] id in
+                WindowActions.focus(id, app: app)
+                self?.hide()
+            },
+            onClose: { [weak self] id in
+                WindowActions.close(id)
+                // The AX close lands asynchronously in the target app;
+                // refresh shortly after so the card disappears.
+                self?.refreshSoon(app: app, iconFrame: iconFrame)
+            },
+            onMinimize: { [weak self] id in
+                WindowActions.minimize(id)
+                self?.refreshSoon(app: app, iconFrame: iconFrame)
             })
 
         let panel: NSPanel
@@ -51,8 +66,28 @@ final class PreviewPanel {
         panel.orderFrontRegardless()
     }
 
+    /// Update contents in place if the panel is still showing the same app.
+    func update(app: NSRunningApplication, windows: [WindowSnapshot],
+                nearIconFrame iconFrame: CGRect) {
+        guard isVisible, shownPID == app.processIdentifier else { return }
+        if windows.isEmpty {
+            hide()
+        } else {
+            show(app: app, windows: windows, nearIconFrame: iconFrame)
+        }
+    }
+
     func hide() {
         panel?.orderOut(nil)
+        shownPID = 0
+    }
+
+    private func refreshSoon(app: NSRunningApplication, iconFrame: CGRect) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(250))
+            let windows = await WindowStore.shared.refresh(pid: app.processIdentifier)
+            self.update(app: app, windows: windows, nearIconFrame: iconFrame)
+        }
     }
 
     /// Place the strip adjacent to the icon, on the icon's screen, clear of
@@ -102,8 +137,11 @@ final class PreviewPanel {
 struct PreviewStrip: View {
     let appName: String
     let appIcon: NSImage?
-    let windows: [WindowCapture.CapturedWindow]
-    let onSelect: (WindowCapture.CapturedWindow) -> Void
+    let windows: [WindowSnapshot]
+    let thumbnail: (CGWindowID) -> CGImage?
+    let onSelect: (CGWindowID) -> Void
+    let onClose: (CGWindowID) -> Void
+    let onMinimize: (CGWindowID) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -119,9 +157,14 @@ struct PreviewStrip: View {
             }
             .padding(.horizontal, 4)
 
-            HStack(spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
                 ForEach(windows) { window in
-                    WindowCard(window: window, onSelect: onSelect)
+                    WindowCard(
+                        window: window,
+                        image: thumbnail(window.id),
+                        onSelect: onSelect,
+                        onClose: onClose,
+                        onMinimize: onMinimize)
                 }
             }
         }
@@ -132,28 +175,59 @@ struct PreviewStrip: View {
 }
 
 private struct WindowCard: View {
-    let window: WindowCapture.CapturedWindow
-    let onSelect: (WindowCapture.CapturedWindow) -> Void
+    let window: WindowSnapshot
+    let image: CGImage?
+    let onSelect: (CGWindowID) -> Void
+    let onClose: (CGWindowID) -> Void
+    let onMinimize: (CGWindowID) -> Void
     @State private var hovering = false
 
     var body: some View {
         VStack(spacing: 4) {
-            Group {
-                if let image = window.image {
-                    Image(decorative: image, scale: 1)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                } else {
+            ZStack(alignment: .topLeading) {
+                Group {
+                    if let image {
+                        Image(decorative: image, scale: 1)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                    } else {
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(.quaternary)
+                            .frame(width: 160, height: 100)
+                            .overlay(Image(systemName: "macwindow").foregroundStyle(.tertiary))
+                    }
+                }
+                .frame(maxWidth: 220, maxHeight: 140)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .opacity(window.isMinimized ? 0.55 : 1.0)
+                .overlay(
                     RoundedRectangle(cornerRadius: 6)
-                        .fill(.quaternary)
-                        .overlay(Image(systemName: "macwindow").foregroundStyle(.tertiary))
+                        .strokeBorder(hovering ? Color.accentColor : .clear, lineWidth: 2))
+
+                // Traffic lights, shown on hover. They coexist with the
+                // minimized state — DockDoor replaces them with a status
+                // label, which costs you the controls exactly when you
+                // want to act on the window (their issue #1471).
+                if hovering {
+                    HStack(spacing: 5) {
+                        TrafficDot(color: .red, symbol: "xmark") { onClose(window.id) }
+                        TrafficDot(color: .yellow, symbol: "minus") { onMinimize(window.id) }
+                    }
+                    .padding(5)
+                }
+
+                if window.isMinimized {
+                    VStack {
+                        Spacer()
+                        HStack {
+                            Spacer()
+                            Image(systemName: "arrow.down.right.square.fill")
+                                .foregroundStyle(.yellow)
+                                .padding(4)
+                        }
+                    }
                 }
             }
-            .frame(maxWidth: 220, maxHeight: 140)
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-            .overlay(
-                RoundedRectangle(cornerRadius: 6)
-                    .strokeBorder(hovering ? Color.accentColor : .clear, lineWidth: 2))
 
             if !window.title.isEmpty {
                 Text(window.title)
@@ -165,6 +239,28 @@ private struct WindowCard: View {
         }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .onTapGesture { onSelect(window) }
+        .onTapGesture { onSelect(window.id) }
+    }
+}
+
+private struct TrafficDot: View {
+    let color: Color
+    let symbol: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                Circle().fill(color).frame(width: 14, height: 14)
+                if hovering {
+                    Image(systemName: symbol)
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(.black.opacity(0.6))
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
     }
 }

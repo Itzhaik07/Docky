@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var hideWorkItem: DispatchWorkItem?
     private var permissionTimer: Timer?
+    private var hoverGeneration = 0
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         makeStatusItem()
@@ -63,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hideWorkItem = nil
 
         guard let item, let app = item.runningApp else {
+            hoverGeneration += 1
             // Small grace period so the pointer can travel from icon to panel
             // without the panel vanishing en route.
             let work = DispatchWorkItem { [weak self] in
@@ -73,14 +75,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
-        let windows = WindowCapture.windows(of: app)
-        // Nothing to preview → no panel. An empty "No windows" card on hover
-        // is noise, and it appears for every running-but-windowless app.
-        guard !windows.isEmpty else {
-            previewPanel.hide()
-            return
+        // Read-then-refresh: show whatever the store has instantly (stale
+        // thumbnails beat a hitch), then reconcile against reality async.
+        // The generation guard stops a slow refresh from resurrecting the
+        // panel after the pointer has already moved on.
+        hoverGeneration += 1
+        let generation = hoverGeneration
+        let pid = app.processIdentifier
+        Task { @MainActor [previewPanel] in
+            let cached = await WindowStore.shared.cached(for: pid)
+            guard generation == self.hoverGeneration else { return }
+            if !cached.isEmpty {
+                previewPanel.show(app: app, windows: cached, nearIconFrame: item.iconFrame)
+            }
+            let fresh = await WindowStore.shared.refresh(pid: pid)
+            guard generation == self.hoverGeneration else { return }
+            // Nothing to preview → no panel. An empty card on hover is noise.
+            if fresh.isEmpty {
+                previewPanel.hide()
+            } else {
+                previewPanel.show(app: app, windows: fresh, nearIconFrame: item.iconFrame)
+            }
         }
-        previewPanel.show(app: app, windows: windows, nearIconFrame: item.iconFrame)
     }
 
     // MARK: - Menu bar
