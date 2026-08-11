@@ -55,28 +55,38 @@ final class PreviewPanel {
         panel?.orderOut(nil)
     }
 
-    /// Place the strip adjacent to the icon, on the icon's screen, respecting
-    /// Dock position (bottom/left/right) and clamping to the visible frame.
+    /// Place the strip adjacent to the icon, on the icon's screen, clear of
+    /// the Dock, clamped to the visible frame.
+    ///
+    /// Dock orientation is inferred from the icon frame itself: the Dock hugs
+    /// one screen edge, so the icon's nearest edge *is* the Dock's position.
+    /// No API involved — this stays correct across displays, repositioning,
+    /// and auto-hide, and avoids a private CoreDock call whose constants were
+    /// wrong anyway (it treated a left Dock as bottom, parking the panel on
+    /// top of the Dock column).
     private func position(size: CGSize, iconFrame: CGRect) -> CGPoint {
         let screen = NSScreen.screens.first { $0.frame.intersects(iconFrame) }
             ?? NSScreen.main
         guard let screen else { return .zero }
+        let frame = screen.frame
         let visible = screen.visibleFrame
         let gap: CGFloat = 12
 
-        var orientation: Int32 = 0
-        var pinning: Int32 = 0
-        CoreDockGetOrientationAndPinning(&orientation, &pinning)
+        let distLeft = iconFrame.minX - frame.minX
+        let distRight = frame.maxX - iconFrame.maxX
+        let distBottom = iconFrame.minY - frame.minY
 
         var origin: CGPoint
-        switch orientation {
-        case 2: // left
+        if distLeft <= distRight && distLeft <= distBottom {
+            // Dock on the left → panel to the icon's right
             origin = CGPoint(x: iconFrame.maxX + gap,
                              y: iconFrame.midY - size.height / 2)
-        case 3: // right
+        } else if distRight <= distLeft && distRight <= distBottom {
+            // Dock on the right → panel to the icon's left
             origin = CGPoint(x: iconFrame.minX - gap - size.width,
                              y: iconFrame.midY - size.height / 2)
-        default: // bottom
+        } else {
+            // Dock at the bottom → panel above the icon
             origin = CGPoint(x: iconFrame.midX - size.width / 2,
                              y: iconFrame.maxY + gap)
         }
