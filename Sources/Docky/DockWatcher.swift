@@ -171,17 +171,22 @@ final class DockWatcher {
                 height: size.height)
         }
 
-        // Resolve to a running app via the bundle behind the icon.
+        // Resolve to a running app via the bundle behind the icon. Only real,
+        // foreground-capable apps count: without the activationPolicy check the
+        // name fallback can match a background helper that shares the app's
+        // name, making a not-running app look hoverable.
         var running: NSRunningApplication?
         if let url,
            let bundleID = Bundle(url: url)?.bundleIdentifier {
             running = NSRunningApplication
-                .runningApplications(withBundleIdentifier: bundleID).first
+                .runningApplications(withBundleIdentifier: bundleID)
+                .first { $0.activationPolicy == .regular && !$0.isTerminated }
         }
         if running == nil, !title.isEmpty {
             // Fallback for items whose AXURL is missing: match by name.
             running = NSWorkspace.shared.runningApplications.first {
-                $0.localizedName == title
+                $0.activationPolicy == .regular && !$0.isTerminated
+                    && $0.localizedName == title
             }
         }
 

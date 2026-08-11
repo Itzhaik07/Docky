@@ -109,16 +109,9 @@ struct PreviewStrip: View {
             }
             .padding(.horizontal, 4)
 
-            if windows.isEmpty {
-                Text("No windows")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-                    .padding(8)
-            } else {
-                HStack(spacing: 10) {
-                    ForEach(windows) { window in
-                        WindowCard(window: window, onSelect: onSelect)
-                    }
+            HStack(spacing: 10) {
+                ForEach(windows) { window in
+                    WindowCard(window: window, onSelect: onSelect)
                 }
             }
         }

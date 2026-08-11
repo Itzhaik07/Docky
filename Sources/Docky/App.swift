@@ -74,6 +74,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let windows = WindowCapture.windows(of: app)
+        // Nothing to preview → no panel. An empty "No windows" card on hover
+        // is noise, and it appears for every running-but-windowless app.
+        guard !windows.isEmpty else {
+            previewPanel.hide()
+            return
+        }
         previewPanel.show(app: app, windows: windows, nearIconFrame: item.iconFrame)
     }
 
