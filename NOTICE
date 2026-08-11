@@ -1,0 +1,14 @@
+Docky
+Copyright (C) 2026 Itzhaik07
+Licensed under GPL-3.0-or-later (see LICENSE).
+
+Docky was inspired by, and vendors code from:
+
+  DockDoor — https://github.com/ejbills/DockDoor
+  Copyright (C) 2024 ejbills, GPL-3.0
+  Vendored files are marked with an attribution header and a summary of
+  modifications, per GPL-3 section 5(a). DockDoor's private-API wrappers
+  in turn borrow from alt-tab-macos (https://github.com/lwouis/alt-tab-macos,
+  Copyright (C) lwouis, GPL-3.0).
+
+Docky is an independent project and is not affiliated with either project.
