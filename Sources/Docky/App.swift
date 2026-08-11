@@ -17,6 +17,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private let dockWatcher = DockWatcher()
     private let previewPanel = PreviewPanel()
+    private let switcher = Switcher()
+    private let switcherTap = SwitcherTap()
     private var statusItem: NSStatusItem?
     private var hideWorkItem: DispatchWorkItem?
     private var permissionTimer: Timer?
@@ -56,7 +58,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.hoverChanged(item)
         }
         dockWatcher.start()
-        NSLog("[Docky] watching the Dock")
+
+        // Touch Recency so it seeds and starts observing before first use.
+        _ = Recency.shared
+
+        // Option+Tab switcher. The tap thread classifies; we act on main.
+        switcher.tap = switcherTap
+        switcherTap.onCommand = { [weak self] command in
+            MainActor.assumeIsolated {
+                self?.switcher.handle(command)
+            }
+        }
+        switcherTap.start()
+        NSLog("[Docky] watching the Dock; Option+Tab armed")
     }
 
     private func hoverChanged(_ item: DockWatcher.HoveredItem?) {
