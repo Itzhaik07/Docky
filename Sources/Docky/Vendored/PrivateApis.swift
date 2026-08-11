@@ -7,15 +7,18 @@
 //   (https://github.com/lwouis/alt-tab-macos, Copyright (C) lwouis, GPL-3.0)
 //
 // Modifications for Docky (2026, Itzhaik07):
-//   - Replaced DockDoor's DebugLogger calls with NSLog
 //   - Replaced the mutable-global SkyLight symbol cache with an immutable
 //     lazily-initialized struct, for Swift 6 strict-concurrency safety
-//   - No other functional changes
+//   - Trimmed to the symbols Docky actually calls. The original also binds
+//     CoreDock orientation, CGS Spaces queries, window level/property
+//     reads, remote-token AX creation, and managed-Space window moves —
+//     restore from the original when those stages land, rather than
+//     carrying unused private-API surface as macOS-update risk.
 //
-// These declarations bind private WindowServer (SkyLight/CGS), CoreDock and
-// Accessibility symbols. They are the accumulated knowledge of which private
-// calls actually work for window capture, Space queries, and window focusing —
-// the part of DockDoor most worth carrying forward intact.
+// These declarations bind private WindowServer (SkyLight/CGS) and
+// Accessibility symbols: window capture that works on minimized and
+// other-Space windows, the AX→CGWindowID bridge, and the window-focus
+// event sequence.
 
 import Cocoa
 
@@ -34,33 +37,9 @@ struct CGSWindowCaptureOptions: OptionSet {
 @_silgen_name("_AXUIElementGetWindow") @discardableResult
 func _AXUIElementGetWindow(_ axUiElement: AXUIElement, _ wid: inout CGWindowID) -> AXError
 
-// for some reason, these attributes are missing from AXAttributeConstants
-let kAXFullscreenAttribute = "AXFullScreen"
-
-// returns CoreDock orientation and pinning state
-@_silgen_name("CoreDockGetOrientationAndPinning")
-func CoreDockGetOrientationAndPinning(_ outOrientation: UnsafeMutablePointer<Int32>, _ outPinning: UnsafeMutablePointer<Int32>)
-
-// Toggles the Dock's auto-hide state
-@_silgen_name("CoreDockSetAutoHideEnabled")
-func CoreDockSetAutoHideEnabled(_ flag: Bool)
-
-// Retrieves the current auto-hide state of the Dock
-@_silgen_name("CoreDockGetAutoHideEnabled")
-func CoreDockGetAutoHideEnabled() -> Bool
-
-// Retrieves the current magnification state of the Dock
-@_silgen_name("CoreDockIsMagnificationEnabled")
-func CoreDockIsMagnificationEnabled() -> Bool
-
 // Define the private API types
 typealias CGSConnectionID = UInt32
 typealias CGSWindowCount = UInt32
-typealias CGSSpaceID = UInt64
-typealias CGSSpaceMask = UInt64
-
-// All spaces mask (private constant)
-let kCGSAllSpacesMask: CGSSpaceMask = 0xFFFF_FFFF_FFFF_FFFF
 
 // Define the private API functions with @_silgen_name
 @_silgen_name("CGSMainConnectionID")
@@ -73,39 +52,6 @@ func CGSHWCaptureWindowList(
     _ count: CGSWindowCount,
     _ options: CGSWindowCaptureOptions
 ) -> CFArray?
-
-// Private spaces API: returns array of space IDs corresponding to the provided windows
-@_silgen_name("CGSCopySpacesForWindows")
-func CGSCopySpacesForWindows(
-    _ cid: CGSConnectionID,
-    _ mask: CGSSpaceMask,
-    _ windowIDs: CFArray
-) -> CFArray?
-
-// Private: returns managed display spaces info (current space per display)
-@_silgen_name("CGSCopyManagedDisplaySpaces")
-func CGSCopyManagedDisplaySpaces(_ cid: CGSConnectionID) -> CFArray?
-
-// Private: get window level
-@_silgen_name("CGSGetWindowLevel")
-func CGSGetWindowLevel(
-    _ cid: CGSConnectionID,
-    _ wid: UInt32,
-    _ outLevel: UnsafeMutablePointer<Int32>
-) -> Int32
-
-// Private: copy window property (e.g., kCGSWindowTitle)
-@_silgen_name("CGSCopyWindowProperty")
-func CGSCopyWindowProperty(
-    _ cid: CGSConnectionID,
-    _ wid: UInt32,
-    _ key: CFString,
-    _ outValue: UnsafeMutablePointer<CFTypeRef?>
-) -> Int32
-
-// Private: create AXUIElement from remote token (used for brute-force window enumeration)
-@_silgen_name("_AXUIElementCreateWithRemoteToken")
-func _AXUIElementCreateWithRemoteToken(_ token: CFData) -> Unmanaged<AXUIElement>?
 
 // MARK: - SkyLight Private APIs for Window Focusing
 
@@ -173,41 +119,4 @@ func _SLPSSetFrontProcessWithOptions(_ psn: UnsafeMutablePointer<ProcessSerialNu
 func SLPSPostEventRecordTo(_ psn: UnsafeMutablePointer<ProcessSerialNumber>, _ bytes: UnsafeMutablePointer<UInt8>) -> CGError {
     guard let fn = SkyLight.shared.postEventRecord else { return CGError(rawValue: -1)! }
     return fn(psn, bytes)
-}
-
-func SLSMoveWindowsToManagedSpace(_ windowIDs: [CGWindowID], _ spaceID: CGSSpaceID) -> Bool {
-
-    guard let operationClass = NSClassFromString("SLSBridgedMoveWindowsToManagedSpaceOperation") else {
-        NSLog("[Docky] SLSMoveWindowsToManagedSpace: move operation class unavailable")
-        return false
-    }
-
-    let initSelector = NSSelectorFromString("initWithWindows:spaceID:")
-    let performSelector = NSSelectorFromString("performWithWMBridgeDelegate")
-
-    guard let allocated = (operationClass as AnyObject).perform(NSSelectorFromString("alloc"))?.takeUnretainedValue(),
-          allocated.responds(to: initSelector)
-    else {
-        NSLog("[Docky] SLSMoveWindowsToManagedSpace: move operation initializer unavailable")
-        return false
-    }
-
-    typealias InitFunction = @convention(c) (AnyObject, Selector, NSArray, UInt64) -> AnyObject
-    let initFunction = unsafeBitCast(allocated.method(for: initSelector), to: InitFunction.self)
-    let operation = initFunction(
-        allocated,
-        initSelector,
-        windowIDs.map { NSNumber(value: UInt32($0)) } as NSArray,
-        spaceID
-    )
-
-    guard operation.responds(to: performSelector) else {
-        NSLog("[Docky] SLSMoveWindowsToManagedSpace: move operation perform selector unavailable")
-        return false
-    }
-
-    typealias PerformFunction = @convention(c) (AnyObject, Selector) -> Void
-    let performFunction = unsafeBitCast(operation.method(for: performSelector), to: PerformFunction.self)
-    performFunction(operation, performSelector)
-    return true
 }

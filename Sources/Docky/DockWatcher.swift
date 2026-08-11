@@ -26,7 +26,6 @@ final class DockWatcher {
 
     struct HoveredItem {
         let title: String
-        let bundleURL: URL?
         /// Icon frame in **AppKit screen coordinates** (bottom-left origin).
         let iconFrame: CGRect
         let runningApp: NSRunningApplication?
@@ -58,6 +57,11 @@ final class DockWatcher {
 
     // MARK: - Attachment
 
+    /// All-or-nothing: every step must succeed or all state is rolled back,
+    /// so the health timer keeps retrying. The earlier version stored the
+    /// list element before observer registration — if registration then
+    /// failed, `checkHealth` saw a valid-looking element and never repaired,
+    /// leaving hover permanently dead.
     private func attachToDock() {
         guard let dock = NSRunningApplication
             .runningApplications(withBundleIdentifier: "com.apple.dock").first
@@ -68,14 +72,16 @@ final class DockWatcher {
         dockPID = dock.processIdentifier
 
         let dockElement = AXUIElementCreateApplication(dockPID)
-        // A wedged Dock must cost us a missed hover, not a stall. 250 ms cap.
+        // A wedged Dock must cost us a missed hover, not a stall. The timeout
+        // is per-element (it does NOT inherit to children), so it's set again
+        // on every element we message.
         AXUIElementSetMessagingTimeout(dockElement, 0.25)
 
         guard let list = firstChild(of: dockElement, role: kAXListRole) else {
             NSLog("[Docky] Dock AXList not found (is Accessibility granted?)")
             return
         }
-        dockListElement = list
+        AXUIElementSetMessagingTimeout(list, 0.25)
 
         var obs: AXObserver?
         let callback: AXObserverCallback = { _, _, _, refcon in
@@ -98,6 +104,8 @@ final class DockWatcher {
 
         CFRunLoopAddSource(
             CFRunLoopGetMain(), AXObserverGetRunLoopSource(obs), .defaultMode)
+        // Commit state only now, with everything wired.
+        dockListElement = list
         observer = obs
     }
 
@@ -113,7 +121,10 @@ final class DockWatcher {
     private func checkHealth() {
         // If the Dock died or its AX tree was rebuilt, our list element goes
         // stale: attribute reads start failing. Reattach when that happens.
-        guard let list = dockListElement else {
+        // Also treat a half-attached state (element without observer, or
+        // vice versa) as broken — partial success must never look healthy.
+        guard let list = dockListElement, observer != nil else {
+            detach()
             attachToDock()
             return
         }
@@ -145,6 +156,7 @@ final class DockWatcher {
     }
 
     private func resolve(_ item: AXUIElement) -> HoveredItem? {
+        AXUIElementSetMessagingTimeout(item, 0.25)
         func attr(_ name: String) -> CFTypeRef? {
             var value: CFTypeRef?
             guard AXUIElementCopyAttributeValue(item, name as CFString, &value) == .success
@@ -153,22 +165,34 @@ final class DockWatcher {
         }
 
         let title = (attr(kAXTitleAttribute) as? String) ?? ""
-        let url = attr(kAXURLAttribute) as? URL
 
-        // Icon frame: AX reports top-left-origin global coordinates; AppKit
-        // wants bottom-left. Convert against the full desktop bounds.
+        // Only application dock items resolve to apps. Folders, documents,
+        // the Trash, and minimized-window tiles must not be name-matched to
+        // whatever running app happens to share their title (a folder named
+        // "Music" is not the Music app).
+        let subrole = attr(kAXSubroleAttribute) as? String
+        let isAppItem = subrole == "AXApplicationDockItem"
+
+        // Icon frame: AX reports top-left-origin global coordinates relative
+        // to the PRIMARY screen; AppKit wants bottom-left. The flip must use
+        // the primary screen's height — using the desktop's max height breaks
+        // placement whenever a display sits above the primary.
         var iconFrame = CGRect.zero
-        if let posValue = attr(kAXPositionAttribute), let sizeValue = attr(kAXSizeAttribute) {
+        if let posValue = attr(kAXPositionAttribute),
+           let sizeValue = attr(kAXSizeAttribute),
+           CFGetTypeID(posValue) == AXValueGetTypeID(),
+           CFGetTypeID(sizeValue) == AXValueGetTypeID() {
             var position = CGPoint.zero
             var size = CGSize.zero
-            AXValueGetValue(posValue as! AXValue, .cgPoint, &position)
-            AXValueGetValue(sizeValue as! AXValue, .cgSize, &size)
-            let desktopTop = NSScreen.screens.map { $0.frame.maxY }.max() ?? 0
-            iconFrame = CGRect(
-                x: position.x,
-                y: desktopTop - position.y - size.height,
-                width: size.width,
-                height: size.height)
+            if AXValueGetValue(posValue as! AXValue, .cgPoint, &position),
+               AXValueGetValue(sizeValue as! AXValue, .cgSize, &size) {
+                let primaryTop = NSScreen.screens.first?.frame.maxY ?? 0
+                iconFrame = CGRect(
+                    x: position.x,
+                    y: primaryTop - position.y - size.height,
+                    width: size.width,
+                    height: size.height)
+            }
         }
 
         // Resolve to a running app via the bundle behind the icon. Only real,
@@ -176,22 +200,23 @@ final class DockWatcher {
         // name fallback can match a background helper that shares the app's
         // name, making a not-running app look hoverable.
         var running: NSRunningApplication?
-        if let url,
-           let bundleID = Bundle(url: url)?.bundleIdentifier {
-            running = NSRunningApplication
-                .runningApplications(withBundleIdentifier: bundleID)
-                .first { $0.activationPolicy == .regular && !$0.isTerminated }
-        }
-        if running == nil, !title.isEmpty {
-            // Fallback for items whose AXURL is missing: match by name.
-            running = NSWorkspace.shared.runningApplications.first {
-                $0.activationPolicy == .regular && !$0.isTerminated
-                    && $0.localizedName == title
+        if isAppItem {
+            if let url = attr(kAXURLAttribute) as? URL,
+               let bundleID = Bundle(url: url)?.bundleIdentifier {
+                running = NSRunningApplication
+                    .runningApplications(withBundleIdentifier: bundleID)
+                    .first { $0.activationPolicy == .regular && !$0.isTerminated }
+            }
+            if running == nil, !title.isEmpty {
+                // Fallback for items whose AXURL is missing: match by name.
+                running = NSWorkspace.shared.runningApplications.first {
+                    $0.activationPolicy == .regular && !$0.isTerminated
+                        && $0.localizedName == title
+                }
             }
         }
 
-        return HoveredItem(
-            title: title, bundleURL: url, iconFrame: iconFrame, runningApp: running)
+        return HoveredItem(title: title, iconFrame: iconFrame, runningApp: running)
     }
 
     // MARK: - AX helpers

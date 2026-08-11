@@ -122,6 +122,16 @@ final class SwitcherTap: @unchecked Sendable {
                 return Unmanaged.passUnretained(event)
             }
 
+            // Self-heal: if we believe we're engaged but Option isn't held,
+            // we missed the release (sleep mid-gesture, tap disabled at the
+            // wrong moment). Without this, plain Tab/arrows/Escape would be
+            // swallowed globally until the next Option+Tab.
+            if !flags.contains(.maskAlternate), key != Self.escapeKey {
+                engaged = false
+                send(.cancel)
+                return Unmanaged.passUnretained(event)
+            }
+
             // Engaged: navigation keys are ours, everything else passes.
             switch key {
             case Self.tabKey:

@@ -22,6 +22,18 @@ final class Switcher {
     private var hosting: NSHostingView<SwitcherStrip>?
     private var engaged = false
 
+    /// Session identity. Every await in the engage Task re-checks this — a
+    /// shared bool is not enough, because a *previous* session's Task resuming
+    /// during the next session passes a bool guard and can clobber its entries
+    /// or, worse, disengage the tap under a live session (review finding,
+    /// confirmed certain).
+    private var session = 0
+
+    /// Set when Option was released before the window list populated — the
+    /// classic lightning-quick two-window toggle. The engage Task honors it
+    /// the moment entries exist, so the gesture lands instead of racing.
+    private var pendingCommit = false
+
     /// Set by the app so a main-side close (no windows, commit) can reset the
     /// tap's thread-local engaged flag.
     var tap: SwitcherTap?
@@ -38,57 +50,77 @@ final class Switcher {
 
     // MARK: - Lifecycle
 
+    /// Collect entries for `apps` from the store's cache, in order.
+    private func collectEntries(for apps: [NSRunningApplication]) async -> [Entry] {
+        var collected: [Entry] = []
+        for app in apps {
+            let cached = await WindowStore.shared.cached(for: app.processIdentifier)
+            for snapshot in cached {
+                collected.append(Entry(snapshot: snapshot, app: app))
+            }
+        }
+        return collected
+    }
+
+    /// True while `token` is still the live session.
+    private func isCurrent(_ token: Int) -> Bool { engaged && token == session }
+
+    /// If Option was already released, land the gesture now. Returns true if
+    /// the session was consumed.
+    private func consumePendingCommit() -> Bool {
+        guard pendingCommit else { return false }
+        pendingCommit = false
+        commit()
+        return true
+    }
+
     private func engage() {
+        engaged = true
+        session += 1
+        pendingCommit = false
+        let token = session
         let apps = Recency.shared.orderedApps()
 
         // Serve from cache instantly; kick refreshes for every app so the
         // list corrects itself while the user is still cycling.
         Task { @MainActor in
-            var collected: [Entry] = []
-            for app in apps {
-                let pid = app.processIdentifier
-                let cached = await WindowStore.shared.cached(for: pid)
-                for snapshot in cached {
-                    collected.append(Entry(snapshot: snapshot, app: app))
-                }
-            }
-            guard self.engaged else { return }
+            var collected = await self.collectEntries(for: apps)
+            guard self.isCurrent(token) else { return }
             self.entries = collected
             self.selection = collected.count > 1 ? 1 : 0
             if collected.isEmpty {
                 // Nothing cached yet (fresh launch). Do one blocking round
                 // over the two most recent apps so the panel isn't empty.
                 for app in apps.prefix(2) {
-                    let fresh = await WindowStore.shared.refresh(pid: app.processIdentifier)
-                    for snapshot in fresh {
-                        collected.append(Entry(snapshot: snapshot, app: app))
-                    }
+                    _ = await WindowStore.shared.refresh(pid: app.processIdentifier)
                 }
-                guard self.engaged else { return }
+                collected = await self.collectEntries(for: Array(apps.prefix(2)))
+                guard self.isCurrent(token) else { return }
                 self.entries = collected
                 self.selection = collected.count > 1 ? 1 : 0
             }
             guard !self.entries.isEmpty else {
-                self.engaged = false
-                self.tap?.disengage()
+                // Genuinely nothing to switch between. Only this session may
+                // disarm the tap.
+                if self.isCurrent(token) {
+                    self.engaged = false
+                    self.tap?.disengage()
+                }
                 return
             }
+            if self.consumePendingCommit() { return }
             self.present()
 
-            // Background: refresh everything else, update in place.
+            // Background: refresh everything else, update in place. Checked
+            // per-iteration so a closed session stops sweeping instead of
+            // starving the next session's cache reads.
             for app in apps {
-                let pid = app.processIdentifier
-                _ = await WindowStore.shared.refresh(pid: pid)
+                guard self.isCurrent(token) else { return }
+                _ = await WindowStore.shared.refresh(pid: app.processIdentifier)
             }
-            guard self.engaged else { return }
-            var refreshed: [Entry] = []
-            for app in apps {
-                let cached = await WindowStore.shared.cached(for: app.processIdentifier)
-                for snapshot in cached {
-                    refreshed.append(Entry(snapshot: snapshot, app: app))
-                }
-            }
-            guard self.engaged, !refreshed.isEmpty else { return }
+            guard self.isCurrent(token) else { return }
+            let refreshed = await self.collectEntries(for: apps)
+            guard self.isCurrent(token), !refreshed.isEmpty else { return }
             let selectedID = self.entries.indices.contains(self.selection)
                 ? self.entries[self.selection].id : nil
             self.entries = refreshed
@@ -100,7 +132,6 @@ final class Switcher {
             }
             self.present()
         }
-        engaged = true
     }
 
     private func advance(_ delta: Int) {
@@ -111,6 +142,12 @@ final class Switcher {
 
     private func commit() {
         guard engaged else { return }
+        // Option released before the list populated: defer the landing to the
+        // engage Task rather than committing against a stale (or empty) list.
+        guard !entries.isEmpty else {
+            pendingCommit = true
+            return
+        }
         if entries.indices.contains(selection) {
             let entry = entries[selection]
             WindowActions.focus(entry.snapshot.id, app: entry.app)
@@ -120,6 +157,11 @@ final class Switcher {
 
     private func close() {
         engaged = false
+        pendingCommit = false
+        // Clear session state: a premature commit against leftovers must be
+        // a lost gesture, never a focus on last session's window.
+        entries.removeAll()
+        selection = 0
         panel?.orderOut(nil)
         tap?.disengage()
     }
@@ -128,7 +170,7 @@ final class Switcher {
 
     private func present() {
         let content = SwitcherStrip(
-            entries: entries.map { entry in
+            items: entries.map { entry in
                 SwitcherStrip.Item(
                     id: entry.snapshot.id,
                     title: entry.snapshot.title,
@@ -191,11 +233,6 @@ struct SwitcherStrip: View {
 
     let items: [Item]
     let selection: Int
-
-    init(entries: [Item], selection: Int) {
-        self.items = entries
-        self.selection = selection
-    }
 
     var body: some View {
         ScrollViewReader { proxy in

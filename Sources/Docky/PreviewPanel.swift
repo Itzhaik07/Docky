@@ -16,6 +16,10 @@ final class PreviewPanel {
     private var dismissTimer: Timer?
     private var pointerMisses = 0
 
+    /// Fired when the pointer-poll dismisses the panel, so the owner can
+    /// invalidate any in-flight refresh that would otherwise resurrect it.
+    var onAutoDismiss: (() -> Void)?
+
     var isVisible: Bool { panel?.isVisible ?? false }
 
     func show(app: NSRunningApplication, windows: [WindowSnapshot],
@@ -96,7 +100,10 @@ final class PreviewPanel {
             pointerMisses = 0
         } else {
             pointerMisses += 1
-            if pointerMisses >= 2 { hide() }
+            if pointerMisses >= 2 {
+                hide()
+                onAutoDismiss?()
+            }
         }
     }
 

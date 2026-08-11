@@ -27,6 +27,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         makeStatusItem()
 
+        // Process-global AX timeout floor. Per-element timeouts cover the
+        // elements we remember to set them on; this catches every other AX
+        // message, which would otherwise run at the system's ~6 s default.
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.0)
+
         // Accessibility is required to read the Dock's AX tree. This prompts
         // on first run; the grant sticks because our signing identity is stable.
         let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
@@ -56,6 +61,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func startWatching() {
         dockWatcher.onHoverChange = { [weak self] item in
             self?.hoverChanged(item)
+        }
+        // The panel's own pointer-poll dismissal must invalidate in-flight
+        // hover refreshes too, or a slow one resurrects a dismissed panel.
+        previewPanel.onAutoDismiss = { [weak self] in
+            self?.hoverGeneration += 1
         }
         dockWatcher.start()
 
@@ -104,6 +114,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard generation == self.hoverGeneration else { return }
             if !cached.isEmpty {
                 previewPanel.show(app: app, windows: cached, nearIconFrame: item.iconFrame)
+            } else {
+                // Moving from a cached app to an uncached one must not leave
+                // the previous app's panel up — clicks would act on it.
+                previewPanel.hide()
             }
             let fresh = await WindowStore.shared.refresh(pid: pid)
             guard generation == self.hoverGeneration else { return }
@@ -127,11 +141,57 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.button?.toolTip = "Docky"
 
         let menu = NSMenu()
+        menu.delegate = self
+        item.menu = menu
+        statusItem = item
+        rebuildMenu(menu)
+    }
+
+    /// Rebuilt on every open so permission state is current, not launch-time.
+    private func rebuildMenu(_ menu: NSMenu) {
+        menu.removeAllItems()
+
+        if !AXIsProcessTrusted() {
+            let warn = NSMenuItem(title: "Needs Accessibility permission",
+                                  action: #selector(openAccessibilitySettings),
+                                  keyEquivalent: "")
+            warn.target = self
+            warn.image = NSImage(systemSymbolName: "exclamationmark.triangle.fill",
+                                 accessibilityDescription: nil)
+            menu.addItem(warn)
+        }
+        if !CGPreflightScreenCaptureAccess() {
+            let warn = NSMenuItem(title: "Needs Screen Recording for thumbnails",
+                                  action: #selector(openScreenRecordingSettings),
+                                  keyEquivalent: "")
+            warn.target = self
+            warn.image = NSImage(systemSymbolName: "exclamationmark.triangle.fill",
+                                 accessibilityDescription: nil)
+            menu.addItem(warn)
+        }
+        if menu.items.count > 0 { menu.addItem(.separator()) }
+
         let quit = NSMenuItem(title: "Quit Docky",
                               action: #selector(NSApplication.terminate(_:)),
                               keyEquivalent: "q")
         menu.addItem(quit)
-        item.menu = menu
-        statusItem = item
+    }
+
+    @objc private func openAccessibilitySettings() {
+        let url = URL(string:
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
+        NSWorkspace.shared.open(url)
+    }
+
+    @objc private func openScreenRecordingSettings() {
+        let url = URL(string:
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!
+        NSWorkspace.shared.open(url)
+    }
+}
+
+extension AppDelegate: NSMenuDelegate {
+    func menuWillOpen(_ menu: NSMenu) {
+        rebuildMenu(menu)
     }
 }

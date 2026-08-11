@@ -16,7 +16,6 @@ struct WindowSnapshot: Sendable, Identifiable {
     let title: String
     let frame: CGRect
     let isMinimized: Bool
-    let capturedAt: ContinuousClock.Instant?
 }
 
 /// Main-actor table of the live, non-Sendable things a snapshot may need
@@ -63,7 +62,13 @@ actor WindowStore {
     static let shared = WindowStore()
 
     private var byApp: [pid_t: [WindowSnapshot]] = [:]
-    private var refreshing: Set<pid_t> = []
+    private var inFlight: [pid_t: Task<[WindowSnapshot], Never>] = [:]
+
+    /// Apps that terminated. A refresh that was already past enumeration when
+    /// the app died must not resurrect its snapshots. Pids are not promptly
+    /// reused by the kernel, and a relaunched app gets a fresh pid, so a
+    /// tombstone by pid is safe to keep.
+    private var tombstones: Set<pid_t> = []
 
     /// Instant read for the hover path. Returns whatever we have now —
     /// possibly stale, possibly empty — and the caller pairs it with
@@ -72,20 +77,49 @@ actor WindowStore {
         byApp[pid] ?? []
     }
 
-    /// Re-enumerate an app's windows and refresh thumbnails. Coalesced: a
-    /// refresh already in flight for this pid makes this a no-op.
+    /// Re-enumerate an app's windows and refresh thumbnails.
+    ///
+    /// Coalesced by *joining*, not skipping: a second caller awaits the
+    /// in-flight refresh's real result. The earlier skip-and-return-cache
+    /// version handed callers stale (often empty) data that they then treated
+    /// as ground truth — hiding panels that should have shown.
     func refresh(pid: pid_t) async -> [WindowSnapshot] {
-        guard !refreshing.contains(pid) else { return byApp[pid] ?? [] }
-        refreshing.insert(pid)
-        defer { refreshing.remove(pid) }
+        if let running = inFlight[pid] {
+            return await running.value
+        }
+        guard !tombstones.contains(pid) else { return [] }
 
+        let task = Task { [weak self] in
+            await self?.performRefresh(pid: pid) ?? []
+        }
+        inFlight[pid] = task
+        let result = await task.value
+        inFlight[pid] = nil
+        return result
+    }
+
+    private func performRefresh(pid: pid_t) async -> [WindowSnapshot] {
         // AX enumeration must happen on the main actor (AXUIElement is not
         // Sendable); keep that hop small — enumerate, snapshot, return.
         let snapshots = await Self.enumerate(pid: pid)
-        byApp[pid] = snapshots
 
-        // Capture thumbnails off the main actor, one IPC round trip per
-        // window, storing into the main-actor cache as each completes.
+        // The app may have died while we were enumerating.
+        guard !tombstones.contains(pid) else { return [] }
+
+        // Prune handles for windows that no longer exist, or the handle
+        // table grows monotonically until the app quits.
+        let oldIDs = Set((byApp[pid] ?? []).map(\.id))
+        let newIDs = Set(snapshots.map(\.id))
+        let goneIDs = oldIDs.subtracting(newIDs)
+        byApp[pid] = snapshots
+        if !goneIDs.isEmpty {
+            await MainActor.run {
+                for id in goneIDs { HandleTable.shared.forget(id) }
+            }
+        }
+
+        // Capture thumbnails, one IPC round trip per window, storing into
+        // the main-actor cache as each completes.
         for snapshot in snapshots {
             let image = WindowCapture.capture(snapshot.id)
             if let image {
@@ -98,6 +132,9 @@ actor WindowStore {
     }
 
     func evict(pid: pid_t) async {
+        tombstones.insert(pid)
+        inFlight[pid]?.cancel()
+        inFlight[pid] = nil
         let ids = (byApp.removeValue(forKey: pid) ?? []).map(\.id)
         await MainActor.run {
             for id in ids { HandleTable.shared.forget(id) }
@@ -119,6 +156,10 @@ actor WindowStore {
 
         var snapshots: [WindowSnapshot] = []
         for axWindow in axWindows {
+            // Timeouts are per-element, NOT inherited from the app element —
+            // without this, reads on a wedged app's windows run at the ~6 s
+            // global default, on the main actor.
+            AXUIElementSetMessagingTimeout(axWindow, 0.25)
             var windowID = CGWindowID(0)
             guard _AXUIElementGetWindow(axWindow, &windowID) == .success, windowID != 0
             else { continue }
@@ -130,20 +171,31 @@ actor WindowStore {
                 return value
             }
 
+            // Decode the frame honestly: a failed decode means unknown, not
+            // zero. Gating on a defaulted zero frame silently dropped real
+            // windows whenever an app returned an unexpected AXValue shape.
             var frame = CGRect.zero
-            if let posValue = attr(kAXPositionAttribute), let sizeValue = attr(kAXSizeAttribute) {
+            var hasFrame = false
+            if let posValue = attr(kAXPositionAttribute),
+               let sizeValue = attr(kAXSizeAttribute),
+               CFGetTypeID(posValue) == AXValueGetTypeID(),
+               CFGetTypeID(sizeValue) == AXValueGetTypeID() {
                 var position = CGPoint.zero
                 var size = CGSize.zero
-                AXValueGetValue(posValue as! AXValue, .cgPoint, &position)
-                AXValueGetValue(sizeValue as! AXValue, .cgSize, &size)
-                frame = CGRect(origin: position, size: size)
+                let gotPos = AXValueGetValue(posValue as! AXValue, .cgPoint, &position)
+                let gotSize = AXValueGetValue(sizeValue as! AXValue, .cgSize, &size)
+                if gotPos && gotSize {
+                    frame = CGRect(origin: position, size: size)
+                    hasFrame = true
+                }
             }
 
             let isMinimized = (attr(kAXMinimizedAttribute) as? Bool) ?? false
 
-            // Size gate: skip palettes and helper slivers, but never gate
-            // minimized windows on size — their AX frame can be degenerate.
-            if !isMinimized && (frame.width < 100 || frame.height < 100) { continue }
+            // Size gate: skip palettes and helper slivers — but only when we
+            // actually know the size, and never for minimized windows, whose
+            // AX frame can be degenerate.
+            if hasFrame && !isMinimized && (frame.width < 100 || frame.height < 100) { continue }
 
             HandleTable.shared.setElement(axWindow, for: windowID)
             snapshots.append(WindowSnapshot(
@@ -151,8 +203,7 @@ actor WindowStore {
                 pid: pid,
                 title: (attr(kAXTitleAttribute) as? String) ?? "",
                 frame: frame,
-                isMinimized: isMinimized,
-                capturedAt: nil))
+                isMinimized: isMinimized))
         }
         return snapshots
     }
