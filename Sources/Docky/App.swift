@@ -62,6 +62,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Touch Recency so it seeds and starts observing before first use.
         _ = Recency.shared
 
+        // Live cache maintenance: apps tell us when their windows change.
+        WindowObservers.shared.start()
+
         // Option+Tab switcher. The tap thread classifies; we act on main.
         switcher.tap = switcherTap
         switcherTap.onCommand = { [weak self] command in
