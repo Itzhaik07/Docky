@@ -142,12 +142,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func openSettings() {
         if settingsWindow == nil {
-            let hosting = NSHostingController(rootView: SettingsView(prefs: prefs))
-            let window = NSWindow(contentViewController: hosting)
-            window.title = "Docky Settings"
+            // Toolbar-style tabs via NSTabViewController — the construction
+            // real macOS settings windows use, not a SwiftUI TabView faked
+            // into a plain window (which floats a segmented control under
+            // the title bar with a visible seam).
+            let tabs = NSTabViewController()
+            tabs.tabStyle = .toolbar
+
+            func add(_ view: some View, title: String, symbol: String) {
+                let hosting = NSHostingController(rootView: AnyView(view))
+                hosting.title = title
+                let item = NSTabViewItem(viewController: hosting)
+                item.label = title
+                item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+                tabs.addTabViewItem(item)
+            }
+            add(PreviewsTab(prefs: prefs), title: "Previews", symbol: "dock.rectangle")
+            add(SwitcherTab(prefs: prefs), title: "Switcher", symbol: "arrow.left.arrow.right")
+            add(GeneralTab(prefs: prefs), title: "General", symbol: "gearshape")
+
+            let window = NSWindow(contentViewController: tabs)
             window.styleMask = [.titled, .closable, .miniaturizable]
+            window.toolbarStyle = .preference
             window.isReleasedWhenClosed = false
-            window.setContentSize(NSSize(width: 440, height: 420))
             window.center()
             settingsWindow = window
         }

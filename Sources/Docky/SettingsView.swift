@@ -1,26 +1,12 @@
 import SwiftUI
 import ServiceManagement
 
-/// Docky's settings. Stock SwiftUI grouped Form so it looks like a macOS
-/// settings window rather than an approximation of one, and inherits each
-/// OS release's design language for free. Everything is live.
-struct SettingsView: View {
-    @Bindable var prefs: Preferences
-
-    var body: some View {
-        TabView {
-            PreviewsTab(prefs: prefs)
-                .tabItem { Label("Previews", systemImage: "dock.rectangle") }
-            SwitcherTab(prefs: prefs)
-                .tabItem { Label("Switcher", systemImage: "arrow.left.arrow.right") }
-            GeneralTab(prefs: prefs)
-                .tabItem { Label("General", systemImage: "gearshape") }
-        }
-        .frame(width: 440, height: 420)
-    }
-}
-
-private struct PreviewsTab: View {
+// Docky's settings tabs. Stock SwiftUI grouped Forms, hosted in an
+// NSTabViewController with toolbar-style tabs (see App.openSettings) — the
+// same construction real macOS settings windows use. A SwiftUI TabView in a
+// plain window renders a segmented control floating under the title bar with
+// a visible seam; the toolbar tab style is the genuine article.
+struct PreviewsTab: View {
     @Bindable var prefs: Preferences
 
     var body: some View {
@@ -52,10 +38,11 @@ private struct PreviewsTab: View {
             .disabled(!prefs.previewsEnabled)
         }
         .formStyle(.grouped)
+        .frame(width: 440)
     }
 }
 
-private struct SwitcherTab: View {
+struct SwitcherTab: View {
     @Bindable var prefs: Preferences
 
     private var modifierSymbol: String {
@@ -87,10 +74,11 @@ private struct SwitcherTab: View {
             }
         }
         .formStyle(.grouped)
+        .frame(width: 440)
     }
 }
 
-private struct GeneralTab: View {
+struct GeneralTab: View {
     @Bindable var prefs: Preferences
     @State private var axGranted = AXIsProcessTrusted()
     @State private var screenGranted = CGPreflightScreenCaptureAccess()
@@ -124,6 +112,7 @@ private struct GeneralTab: View {
             }
         }
         .formStyle(.grouped)
+        .frame(width: 440)
         .onAppear {
             axGranted = AXIsProcessTrusted()
             screenGranted = CGPreflightScreenCaptureAccess()
