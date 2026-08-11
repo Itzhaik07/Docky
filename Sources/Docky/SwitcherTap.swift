@@ -15,10 +15,11 @@ import CoreGraphics
 final class SwitcherTap: @unchecked Sendable {
 
     enum Command: Sendable {
-        case engage          // Option+Tab pressed while idle
+        case engage          // modifier+Tab pressed while idle: all windows
+        case engageApp       // modifier+` pressed while idle: current app only
         case next            // Tab / Right while engaged
         case previous        // Shift+Tab / Left while engaged
-        case commit          // Option released while engaged
+        case commit          // modifier released while engaged
         case cancel          // Escape while engaged
     }
 
@@ -31,7 +32,34 @@ final class SwitcherTap: @unchecked Sendable {
     /// Owned by the tap thread exclusively — no lock needed.
     private var engaged = false
 
+    /// Configuration, written from main rarely, read on the tap thread per
+    /// key event. Lock-guarded; the read is nanoseconds against a key-rate
+    /// event stream.
+    private let configLock = NSLock()
+    private var _modifier: CGEventFlags = .maskAlternate
+    private var _appCycleEnabled = true
+
+    /// "option" or "control".
+    func setModifier(_ name: String) {
+        configLock.lock()
+        _modifier = (name == "control") ? .maskControl : .maskAlternate
+        configLock.unlock()
+    }
+
+    func setAppCycleEnabled(_ enabled: Bool) {
+        configLock.lock()
+        _appCycleEnabled = enabled
+        configLock.unlock()
+    }
+
+    private var config: (modifier: CGEventFlags, appCycle: Bool) {
+        configLock.lock()
+        defer { configLock.unlock() }
+        return (_modifier, _appCycleEnabled)
+    }
+
     private static let tabKey: Int64 = 48
+    private static let backtickKey: Int64 = 50
     private static let escapeKey: Int64 = 53
     private static let leftKey: Int64 = 123
     private static let rightKey: Int64 = 124
@@ -106,27 +134,33 @@ final class SwitcherTap: @unchecked Sendable {
         }
 
         let flags = event.flags
+        let (modifier, appCycle) = config
 
         if type == .keyDown {
             let key = event.getIntegerValueField(.keyboardEventKeycode)
 
             if !engaged {
-                // Option+Tab (no Command — that's Apple's switcher).
-                if key == Self.tabKey,
-                   flags.contains(.maskAlternate),
-                   !flags.contains(.maskCommand) {
-                    engaged = true
-                    send(.engage)
-                    return nil   // swallow
+                // modifier+Tab / modifier+` (no Command — that's Apple's).
+                if flags.contains(modifier), !flags.contains(.maskCommand) {
+                    if key == Self.tabKey {
+                        engaged = true
+                        send(.engage)
+                        return nil   // swallow
+                    }
+                    if key == Self.backtickKey, appCycle {
+                        engaged = true
+                        send(.engageApp)
+                        return nil
+                    }
                 }
                 return Unmanaged.passUnretained(event)
             }
 
-            // Self-heal: if we believe we're engaged but Option isn't held,
-            // we missed the release (sleep mid-gesture, tap disabled at the
-            // wrong moment). Without this, plain Tab/arrows/Escape would be
-            // swallowed globally until the next Option+Tab.
-            if !flags.contains(.maskAlternate), key != Self.escapeKey {
+            // Self-heal: if we believe we're engaged but the modifier isn't
+            // held, we missed the release (sleep mid-gesture, tap disabled at
+            // the wrong moment). Without this, plain Tab/arrows/Escape would
+            // be swallowed globally until the next engage.
+            if !flags.contains(modifier), key != Self.escapeKey {
                 engaged = false
                 send(.cancel)
                 return Unmanaged.passUnretained(event)
@@ -134,7 +168,7 @@ final class SwitcherTap: @unchecked Sendable {
 
             // Engaged: navigation keys are ours, everything else passes.
             switch key {
-            case Self.tabKey:
+            case Self.tabKey, Self.backtickKey:
                 send(flags.contains(.maskShift) ? .previous : .next)
                 return nil
             case Self.rightKey:
@@ -152,8 +186,8 @@ final class SwitcherTap: @unchecked Sendable {
             }
         }
 
-        if type == .flagsChanged, engaged, !flags.contains(.maskAlternate) {
-            // Option released → commit.
+        if type == .flagsChanged, engaged, !flags.contains(modifier) {
+            // Modifier released → commit.
             engaged = false
             send(.commit)
             // Modifier releases aren't swallowed; apps should see reality.

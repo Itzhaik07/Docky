@@ -27,6 +27,7 @@ final class PreviewPanel {
         shownPID = app.processIdentifier
         let content = PreviewStrip(
             appName: app.localizedName ?? "",
+            thumbHeight: Preferences.shared.thumbnailSize,
             appIcon: app.icon,
             windows: windows,
             thumbnail: { HandleTable.shared.image(for: $0) },
@@ -100,7 +101,8 @@ final class PreviewPanel {
             pointerMisses = 0
         } else {
             pointerMisses += 1
-            if pointerMisses >= 2 {
+            let needed = max(1, Int((Preferences.shared.hideDelay / 0.15).rounded()))
+            if pointerMisses >= needed {
                 hide()
                 onAutoDismiss?()
             }
@@ -180,6 +182,7 @@ final class PreviewPanel {
 
 struct PreviewStrip: View {
     let appName: String
+    let thumbHeight: CGFloat
     let appIcon: NSImage?
     let windows: [WindowSnapshot]
     let thumbnail: (CGWindowID) -> CGImage?
@@ -206,6 +209,7 @@ struct PreviewStrip: View {
                     WindowCard(
                         window: window,
                         image: thumbnail(window.id),
+                        thumbHeight: thumbHeight,
                         onSelect: onSelect,
                         onClose: onClose,
                         onMinimize: onMinimize)
@@ -221,6 +225,7 @@ struct PreviewStrip: View {
 private struct WindowCard: View {
     let window: WindowSnapshot
     let image: CGImage?
+    let thumbHeight: CGFloat
     let onSelect: (CGWindowID) -> Void
     let onClose: (CGWindowID) -> Void
     let onMinimize: (CGWindowID) -> Void
@@ -241,7 +246,7 @@ private struct WindowCard: View {
                             .overlay(Image(systemName: "macwindow").foregroundStyle(.tertiary))
                     }
                 }
-                .frame(maxWidth: 220, maxHeight: 140)
+                .frame(maxWidth: thumbHeight * 1.6, maxHeight: thumbHeight)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .opacity(window.isMinimized ? 0.55 : 1.0)
                 .overlay(
@@ -277,7 +282,7 @@ private struct WindowCard: View {
                 Text(window.title)
                     .font(.caption2)
                     .lineLimit(1)
-                    .frame(maxWidth: 220)
+                    .frame(maxWidth: thumbHeight * 1.6)
                     .foregroundStyle(.secondary)
             }
         }

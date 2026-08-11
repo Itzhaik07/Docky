@@ -40,12 +40,20 @@ final class Switcher {
 
     func handle(_ command: SwitcherTap.Command) {
         switch command {
-        case .engage: engage()
+        case .engage: engage(scope: .allApps)
+        case .engageApp: engage(scope: .currentApp)
         case .next: advance(1)
         case .previous: advance(-1)
         case .commit: commit()
         case .cancel: close()
         }
+    }
+
+    enum Scope {
+        /// Every regular app's windows, MRU order — modifier+Tab.
+        case allApps
+        /// The frontmost app's windows only — modifier+backtick.
+        case currentApp
     }
 
     // MARK: - Lifecycle
@@ -74,12 +82,18 @@ final class Switcher {
         return true
     }
 
-    private func engage() {
+    private func engage(scope: Scope) {
         engaged = true
         session += 1
         pendingCommit = false
         let token = session
-        let apps = Recency.shared.orderedApps()
+        let apps: [NSRunningApplication]
+        switch scope {
+        case .allApps:
+            apps = Recency.shared.orderedApps()
+        case .currentApp:
+            apps = NSWorkspace.shared.frontmostApplication.map { [$0] } ?? []
+        }
 
         // Serve from cache instantly; kick refreshes for every app so the
         // list corrects itself while the user is still cycling.

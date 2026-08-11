@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import ServiceManagement
 
 @main
 struct DockyApp {
@@ -23,6 +24,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hideWorkItem: DispatchWorkItem?
     private var permissionTimer: Timer?
     private var hoverGeneration = 0
+    private var settingsWindow: NSWindow?
+    private let prefs = Preferences.shared
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         makeStatusItem()
@@ -82,8 +85,76 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.switcher.handle(command)
             }
         }
-        switcherTap.start()
-        NSLog("[Docky] watching the Dock; Option+Tab armed")
+        applyPreferences()
+        observePreferences()
+        NSLog("[Docky] watching the Dock; switcher armed")
+    }
+
+    /// Push current preferences into the live subsystems. Everything here is
+    /// idempotent, so it's safe to call on any change.
+    private func applyPreferences() {
+        if prefs.previewsEnabled {
+            dockWatcher.start()
+        } else {
+            dockWatcher.stop()
+            previewPanel.hide()
+        }
+
+        switcherTap.setModifier(prefs.switcherModifier)
+        switcherTap.setAppCycleEnabled(prefs.appCycleEnabled)
+        if prefs.switcherEnabled {
+            switcherTap.start()
+        } else {
+            switcherTap.stop()
+        }
+
+        let service = SMAppService.mainApp
+        do {
+            if prefs.launchAtLogin && service.status != .enabled {
+                try service.register()
+            } else if !prefs.launchAtLogin && service.status == .enabled {
+                try service.unregister()
+            }
+        } catch {
+            NSLog("[Docky] login item: \(error.localizedDescription)")
+        }
+    }
+
+    /// Re-applies on every preference change; re-arms itself (observation
+    /// tracking fires once per change).
+    private func observePreferences() {
+        withObservationTracking {
+            _ = prefs.previewsEnabled
+            _ = prefs.switcherEnabled
+            _ = prefs.switcherModifier
+            _ = prefs.appCycleEnabled
+            _ = prefs.launchAtLogin
+        } onChange: { [weak self] in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.applyPreferences()
+                self.observePreferences()
+            }
+        }
+    }
+
+    // MARK: - Settings window
+
+    @objc func openSettings() {
+        if settingsWindow == nil {
+            let hosting = NSHostingController(rootView: SettingsView(prefs: prefs))
+            let window = NSWindow(contentViewController: hosting)
+            window.title = "Docky Settings"
+            window.styleMask = [.titled, .closable, .miniaturizable]
+            window.isReleasedWhenClosed = false
+            window.setContentSize(NSSize(width: 440, height: 420))
+            window.center()
+            settingsWindow = window
+        }
+        // An accessory app must ask for focus explicitly, or the window
+        // opens behind whatever the user was doing.
+        NSApp.activate(ignoringOtherApps: true)
+        settingsWindow?.makeKeyAndOrderFront(nil)
     }
 
     private func hoverChanged(_ item: DockWatcher.HoveredItem?) {
@@ -170,6 +241,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             menu.addItem(warn)
         }
         if menu.items.count > 0 { menu.addItem(.separator()) }
+
+        let settings = NSMenuItem(title: "Settings…",
+                                  action: #selector(openSettings),
+                                  keyEquivalent: ",")
+        settings.target = self
+        menu.addItem(settings)
+        menu.addItem(.separator())
 
         let quit = NSMenuItem(title: "Quit Docky",
                               action: #selector(NSApplication.terminate(_:)),
