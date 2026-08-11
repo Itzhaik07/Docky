@@ -29,6 +29,9 @@ public final class Preferences {
     /// How long the panel lingers after the pointer leaves, in seconds.
     public var hideDelay: Double = 0.3 { didSet { save("hideDelay", hideDelay) } }
 
+    /// "auto" (match the Dock's orientation), "horizontal", or "vertical".
+    public var previewLayout: String = "auto" { didSet { save("previewLayout", previewLayout) } }
+
     // MARK: - Switcher
 
     public var switcherEnabled: Bool = true { didSet { save("switcherEnabled", switcherEnabled) } }
@@ -53,6 +56,7 @@ public final class Preferences {
             previewsEnabled = defaults.bool(forKey: "previewsEnabled")
             thumbnailSize = defaults.double(forKey: "thumbnailSize")
             hideDelay = defaults.double(forKey: "hideDelay")
+            previewLayout = defaults.string(forKey: "previewLayout") ?? "auto"
             switcherEnabled = defaults.bool(forKey: "switcherEnabled")
             switcherModifier = defaults.string(forKey: "switcherModifier") ?? "option"
             appCycleEnabled = defaults.bool(forKey: "appCycleEnabled")
@@ -63,6 +67,7 @@ public final class Preferences {
         if thumbnailSize < 80 || thumbnailSize > 400 { thumbnailSize = 140 }
         if hideDelay < 0.15 || hideDelay > 2.0 { hideDelay = 0.3 }
         if !["option", "control"].contains(switcherModifier) { switcherModifier = "option" }
+        if !["auto", "horizontal", "vertical"].contains(previewLayout) { previewLayout = "auto" }
     }
 
     private func save(_ key: String, _ value: Any) {
@@ -75,12 +80,13 @@ public final class Preferences {
         previewsEnabled = true
         thumbnailSize = 140
         hideDelay = 0.3
+        previewLayout = "auto"
         switcherEnabled = true
         switcherModifier = "option"
         appCycleEnabled = true
         loading = false
         for key in ["previewsEnabled", "thumbnailSize", "hideDelay",
-                    "switcherEnabled", "switcherModifier", "appCycleEnabled"] {
+                    "switcherEnabled", "switcherModifier", "appCycleEnabled", "previewLayout"] {
             defaults.removeObject(forKey: key)
         }
     }

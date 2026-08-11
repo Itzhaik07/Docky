@@ -16,6 +16,18 @@ struct PreviewsTab: View {
             }
 
             Section {
+                Picker("Layout", selection: $prefs.previewLayout) {
+                    Text("Match the Dock").tag("auto")
+                    Text("Side by side").tag("horizontal")
+                    Text("Stacked").tag("vertical")
+                }
+            } footer: {
+                Text("Match the Dock stacks previews vertically when the Dock is on the left or right, and lays them in a row when it's at the bottom.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
                 LabeledContent("Thumbnail size") {
                     VStack(alignment: .leading, spacing: 2) {
                         Slider(value: $prefs.thumbnailSize, in: 80...280)

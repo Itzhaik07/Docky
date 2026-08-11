@@ -220,12 +220,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Menu bar
 
+    /// The menu bar glyph: the app icon's composition — preview card with
+    /// traffic-light cutouts floating over a dock bar — as a **template**
+    /// image, so it adapts to light/dark menu bars and tinting like a native
+    /// citizen instead of dropping a full-color bitmap in the menu bar.
+    private static func statusGlyph() -> NSImage {
+        let size = NSSize(width: 18, height: 16)
+        let image = NSImage(size: size, flipped: false) { rect in
+            NSColor.black.setFill()
+
+            // Dock bar along the bottom.
+            NSBezierPath(roundedRect: NSRect(x: 1.5, y: 0.5, width: 15, height: 3),
+                         xRadius: 1.5, yRadius: 1.5).fill()
+
+            // Preview card floating above.
+            let card = NSBezierPath(roundedRect: NSRect(x: 3, y: 5.5, width: 12, height: 9),
+                                    xRadius: 2.5, yRadius: 2.5)
+            card.fill()
+
+            // Traffic-light cutouts in the card header.
+            NSGraphicsContext.current?.compositingOperation = .destinationOut
+            for i in 0..<3 {
+                NSBezierPath(ovalIn: NSRect(x: 4.6 + CGFloat(i) * 2.6, y: 11.6,
+                                            width: 1.4, height: 1.4)).fill()
+            }
+            NSGraphicsContext.current?.compositingOperation = .sourceOver
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+
     private func makeStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        let image = NSImage(systemSymbolName: "dock.rectangle",
-                            accessibilityDescription: "Docky")
-        image?.isTemplate = true
-        item.button?.image = image
+        item.button?.image = Self.statusGlyph()
         item.button?.toolTip = "Docky"
 
         let menu = NSMenu()

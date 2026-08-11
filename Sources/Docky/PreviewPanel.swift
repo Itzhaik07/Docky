@@ -22,12 +22,51 @@ final class PreviewPanel {
 
     var isVisible: Bool { panel?.isVisible ?? false }
 
+    /// Which screen edge the Dock hugs, inferred from the icon frame — the
+    /// icon's nearest edge *is* the Dock's side. Shared by layout and
+    /// positioning so they can't disagree.
+    enum DockSide { case left, right, bottom }
+
+    private func dockSide(of iconFrame: CGRect, on screen: NSScreen) -> DockSide {
+        let frame = screen.frame
+        let distLeft = iconFrame.minX - frame.minX
+        let distRight = frame.maxX - iconFrame.maxX
+        let distBottom = iconFrame.minY - frame.minY
+        if distLeft <= distRight && distLeft <= distBottom { return .left }
+        if distRight <= distLeft && distRight <= distBottom { return .right }
+        return .bottom
+    }
+
     func show(app: NSRunningApplication, windows: [WindowSnapshot],
               nearIconFrame iconFrame: CGRect) {
         shownPID = app.processIdentifier
+
+        let screen = NSScreen.screens.first { $0.frame.intersects(iconFrame) }
+            ?? NSScreen.main ?? NSScreen.screens[0]
+        let side = dockSide(of: iconFrame, on: screen)
+
+        // Layout: match the Dock unless overridden. A side Dock gets a
+        // vertical stack running parallel to it; a bottom Dock gets a row.
+        let vertical: Bool
+        switch Preferences.shared.previewLayout {
+        case "vertical": vertical = true
+        case "horizontal": vertical = false
+        default: vertical = (side != .bottom)
+        }
+
+        // Cap the strip to the screen and scroll past the cap, so an app
+        // with 15 windows doesn't build a panel taller than the display.
+        let thumb = Preferences.shared.thumbnailSize
+        let visible = screen.visibleFrame
+        let estimated = CGFloat(windows.count) * (thumb + 44) + 60
+        let axisRoom = (vertical ? visible.height : visible.width) - 60
+        let scrollCap: CGFloat? = estimated > axisRoom ? axisRoom : nil
+
         let content = PreviewStrip(
             appName: app.localizedName ?? "",
-            thumbHeight: Preferences.shared.thumbnailSize,
+            thumbHeight: thumb,
+            vertical: vertical,
+            scrollCap: scrollCap,
             appIcon: app.icon,
             windows: windows,
             thumbnail: { HandleTable.shared.image(for: $0) },
@@ -69,7 +108,7 @@ final class PreviewPanel {
         }
 
         let size = hosting?.fittingSize ?? panel.contentView?.fittingSize ?? .zero
-        let origin = position(size: size, iconFrame: iconFrame)
+        let origin = position(size: size, iconFrame: iconFrame, side: side, on: screen)
         panel.setFrame(CGRect(origin: origin, size: size), display: true)
         panel.orderFrontRegardless()
 
@@ -136,38 +175,23 @@ final class PreviewPanel {
         }
     }
 
-    /// Place the strip adjacent to the icon, on the icon's screen, clear of
-    /// the Dock, clamped to the visible frame.
-    ///
-    /// Dock orientation is inferred from the icon frame itself: the Dock hugs
-    /// one screen edge, so the icon's nearest edge *is* the Dock's position.
-    /// No API involved — this stays correct across displays, repositioning,
-    /// and auto-hide, and avoids a private CoreDock call whose constants were
-    /// wrong anyway (it treated a left Dock as bottom, parking the panel on
-    /// top of the Dock column).
-    private func position(size: CGSize, iconFrame: CGRect) -> CGPoint {
-        let screen = NSScreen.screens.first { $0.frame.intersects(iconFrame) }
-            ?? NSScreen.main
-        guard let screen else { return .zero }
-        let frame = screen.frame
+    /// Place the strip adjacent to the icon, clear of the Dock, clamped to
+    /// the visible frame (which macOS already defines as "not under the
+    /// Dock" — the second line of defense).
+    private func position(size: CGSize, iconFrame: CGRect,
+                          side: DockSide, on screen: NSScreen) -> CGPoint {
         let visible = screen.visibleFrame
         let gap: CGFloat = 12
 
-        let distLeft = iconFrame.minX - frame.minX
-        let distRight = frame.maxX - iconFrame.maxX
-        let distBottom = iconFrame.minY - frame.minY
-
         var origin: CGPoint
-        if distLeft <= distRight && distLeft <= distBottom {
-            // Dock on the left → panel to the icon's right
+        switch side {
+        case .left:
             origin = CGPoint(x: iconFrame.maxX + gap,
                              y: iconFrame.midY - size.height / 2)
-        } else if distRight <= distLeft && distRight <= distBottom {
-            // Dock on the right → panel to the icon's left
+        case .right:
             origin = CGPoint(x: iconFrame.minX - gap - size.width,
                              y: iconFrame.midY - size.height / 2)
-        } else {
-            // Dock at the bottom → panel above the icon
+        case .bottom:
             origin = CGPoint(x: iconFrame.midX - size.width / 2,
                              y: iconFrame.maxY + gap)
         }
@@ -183,6 +207,8 @@ final class PreviewPanel {
 struct PreviewStrip: View {
     let appName: String
     let thumbHeight: CGFloat
+    let vertical: Bool
+    let scrollCap: CGFloat?
     let appIcon: NSImage?
     let windows: [WindowSnapshot]
     let thumbnail: (CGWindowID) -> CGImage?
@@ -204,21 +230,46 @@ struct PreviewStrip: View {
             }
             .padding(.horizontal, 4)
 
-            HStack(alignment: .top, spacing: 10) {
-                ForEach(windows) { window in
-                    WindowCard(
-                        window: window,
-                        image: thumbnail(window.id),
-                        thumbHeight: thumbHeight,
-                        onSelect: onSelect,
-                        onClose: onClose,
-                        onMinimize: onMinimize)
-                }
-            }
+            cardArea
         }
         .padding(10)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
         .fixedSize()
+    }
+
+    @ViewBuilder
+    private var cardArea: some View {
+        if let cap = scrollCap {
+            ScrollView(vertical ? .vertical : .horizontal, showsIndicators: false) {
+                cards
+            }
+            .frame(width: vertical ? nil : cap, height: vertical ? cap : nil)
+        } else {
+            cards
+        }
+    }
+
+    @ViewBuilder
+    private var cards: some View {
+        if vertical {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(windows) { window in card(window) }
+            }
+        } else {
+            HStack(alignment: .top, spacing: 10) {
+                ForEach(windows) { window in card(window) }
+            }
+        }
+    }
+
+    private func card(_ window: WindowSnapshot) -> some View {
+        WindowCard(
+            window: window,
+            image: thumbnail(window.id),
+            thumbHeight: thumbHeight,
+            onSelect: onSelect,
+            onClose: onClose,
+            onMinimize: onMinimize)
     }
 }
 
