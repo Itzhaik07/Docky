@@ -121,7 +121,7 @@ struct GeneralTab: View {
                 Text("Feel")
             } footer: {
                 Text(Feedback.shared.hapticsAvailable
-                     ? "Each step through the switcher taps the trackpad, like a dial with detents."
+                     ? "Each step taps the trackpad — felt through a finger resting on it. Scrolling over a preview panel is where it shines; during keyboard switching, rest a fingertip on the pad (or enable the click sound instead)."
                      : "This Mac has no haptic trackpad, so haptics are unavailable.")
                     .font(.caption)
                     .foregroundStyle(.secondary)

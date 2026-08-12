@@ -46,9 +46,14 @@ final class Feedback {
     }
 
     /// One step through the switcher, or one card hovered.
+    ///
+    /// Strengths run one notch firmer than feels obvious in testing, because
+    /// haptics are physical: the actuator moves the trackpad surface, so
+    /// they're felt through a fingertip resting on the pad — often lightly.
+    /// The lightest strength (amplitude 23/50) vanished under a light touch.
     func step() {
         if hapticsEnabled, TrackpadHaptics.systemHapticsEnabled {
-            haptics?.tap(.light)
+            haptics?.tap(.medium)
         }
         if soundEnabled {
             loadIfNeeded()
@@ -56,10 +61,10 @@ final class Feedback {
         }
     }
 
-    /// Landing on a window — slightly firmer than a step.
+    /// Landing on a window — firmer than a step.
     func commit() {
         if hapticsEnabled, TrackpadHaptics.systemHapticsEnabled {
-            haptics?.tap(.medium)
+            haptics?.tap(.strong)
         }
         if soundEnabled {
             loadIfNeeded()
