@@ -19,8 +19,14 @@ final class SwitcherTap: @unchecked Sendable {
         case engageApp       // modifier+` pressed while idle: current app only
         case next            // Tab / Right while engaged
         case previous        // Shift+Tab / Left while engaged
-        case commit          // modifier released while engaged
+        case commit          // modifier released (or Return in sticky mode)
         case cancel          // Escape while engaged
+        case closeWindow     // W while engaged
+        case minimizeWindow  // M while engaged
+        case hideApp         // H while engaged
+        case filter(String)  // a typed character appended to the filter
+        case backspace       // Delete while engaged
+        case clearFilter     // filter emptied
     }
 
     var onCommand: (@Sendable (Command) -> Void)?
@@ -38,6 +44,8 @@ final class SwitcherTap: @unchecked Sendable {
     private let configLock = NSLock()
     private var _modifier: CGEventFlags = .maskAlternate
     private var _appCycleEnabled = true
+    private var _sticky = false
+    private var _typeToFilter = true
 
     /// "option" or "control".
     func setModifier(_ name: String) {
@@ -52,17 +60,40 @@ final class SwitcherTap: @unchecked Sendable {
         configLock.unlock()
     }
 
-    private var config: (modifier: CGEventFlags, appCycle: Bool) {
+    /// Sticky: releasing the modifier leaves the switcher up instead of
+    /// committing, so it becomes a palette you can mouse around in.
+    func setSticky(_ sticky: Bool) {
+        configLock.lock()
+        _sticky = sticky
+        configLock.unlock()
+    }
+
+    func setTypeToFilter(_ enabled: Bool) {
+        configLock.lock()
+        _typeToFilter = enabled
+        configLock.unlock()
+    }
+
+    private var config: (modifier: CGEventFlags, appCycle: Bool, sticky: Bool, typing: Bool) {
         configLock.lock()
         defer { configLock.unlock() }
-        return (_modifier, _appCycleEnabled)
+        return (_modifier, _appCycleEnabled, _sticky, _typeToFilter)
     }
+
+    /// True once the user has typed a filter — while filtering, plain letters
+    /// keep going to the filter even after the modifier is released.
+    private var filtering = false
 
     private static let tabKey: Int64 = 48
     private static let backtickKey: Int64 = 50
     private static let escapeKey: Int64 = 53
+    private static let returnKey: Int64 = 36
+    private static let deleteKey: Int64 = 51
     private static let leftKey: Int64 = 123
     private static let rightKey: Int64 = 124
+    private static let wKey: Int64 = 13
+    private static let mKey: Int64 = 46
+    private static let hKey: Int64 = 4
 
     func start() {
         guard thread == nil else { return }
@@ -85,6 +116,7 @@ final class SwitcherTap: @unchecked Sendable {
         guard let runLoop else { return }
         CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) { [weak self] in
             self?.engaged = false
+            self?.filtering = false
         }
         CFRunLoopWakeUp(runLoop)
     }
@@ -134,7 +166,7 @@ final class SwitcherTap: @unchecked Sendable {
         }
 
         let flags = event.flags
-        let (modifier, appCycle) = config
+        let (modifier, appCycle, sticky, typing) = config
 
         if type == .keyDown {
             let key = event.getIntegerValueField(.keyboardEventKeycode)
@@ -144,11 +176,13 @@ final class SwitcherTap: @unchecked Sendable {
                 if flags.contains(modifier), !flags.contains(.maskCommand) {
                     if key == Self.tabKey {
                         engaged = true
+                        filtering = false
                         send(.engage)
                         return nil   // swallow
                     }
                     if key == Self.backtickKey, appCycle {
                         engaged = true
+                        filtering = false
                         send(.engageApp)
                         return nil
                     }
@@ -158,15 +192,16 @@ final class SwitcherTap: @unchecked Sendable {
 
             // Self-heal: if we believe we're engaged but the modifier isn't
             // held, we missed the release (sleep mid-gesture, tap disabled at
-            // the wrong moment). Without this, plain Tab/arrows/Escape would
-            // be swallowed globally until the next engage.
-            if !flags.contains(modifier), key != Self.escapeKey {
+            // the wrong moment). Sticky mode and active filtering legitimately
+            // outlive the modifier, so they're exempt.
+            if !flags.contains(modifier), !sticky, !filtering,
+               key != Self.escapeKey, key != Self.returnKey {
                 engaged = false
                 send(.cancel)
                 return Unmanaged.passUnretained(event)
             }
 
-            // Engaged: navigation keys are ours, everything else passes.
+            // Navigation and actions are ours.
             switch key {
             case Self.tabKey, Self.backtickKey:
                 send(flags.contains(.maskShift) ? .previous : .next)
@@ -179,14 +214,57 @@ final class SwitcherTap: @unchecked Sendable {
                 return nil
             case Self.escapeKey:
                 engaged = false
+                filtering = false
                 send(.cancel)
                 return nil
+            case Self.returnKey:
+                engaged = false
+                filtering = false
+                send(.commit)
+                return nil
+            case Self.deleteKey where typing:
+                send(.backspace)
+                return nil
             default:
-                return Unmanaged.passUnretained(event)
+                break
             }
+
+            // Bare W/M/H act on the selected window — but only when they
+            // aren't being typed into a filter, and never with Command held.
+            if !filtering, !flags.contains(.maskCommand) {
+                switch key {
+                case Self.wKey: send(.closeWindow); return nil
+                case Self.mKey: send(.minimizeWindow); return nil
+                case Self.hKey: send(.hideApp); return nil
+                default: break
+                }
+            }
+
+            // Type-to-filter: printable characters narrow the list.
+            if typing, !flags.contains(.maskCommand) {
+                var length = 0
+                var chars = [UniChar](repeating: 0, count: 4)
+                event.keyboardGetUnicodeString(maxStringLength: 4, actualStringLength: &length,
+                                               unicodeString: &chars)
+                if length > 0 {
+                    let text = String(utf16CodeUnits: chars, count: length)
+                    if let scalar = text.unicodeScalars.first,
+                       !CharacterSet.controlCharacters.contains(scalar) {
+                        filtering = true
+                        send(.filter(text))
+                        return nil
+                    }
+                }
+            }
+
+            return Unmanaged.passUnretained(event)
         }
 
         if type == .flagsChanged, engaged, !flags.contains(modifier) {
+            if sticky || filtering {
+                // Stay up; the user drives with keys or the mouse now.
+                return Unmanaged.passUnretained(event)
+            }
             // Modifier released → commit.
             engaged = false
             send(.commit)

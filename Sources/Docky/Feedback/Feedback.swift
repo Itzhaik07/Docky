@@ -1,0 +1,63 @@
+import AppKit
+
+/// Physical feedback for switcher steps.
+///
+/// Docky's sibling app, Scrolly, exists because trackpad detents feel good.
+/// The same engines drive this: each step through the switcher fires a real
+/// haptic tap under your fingers, so cycling windows feels like turning a
+/// dial with detents rather than pressing a key repeatedly.
+///
+/// Both channels are optional and independent. Haptics need a Force Touch
+/// trackpad and the system-wide haptics preference; sound needs nothing.
+@MainActor
+final class Feedback {
+    static let shared = Feedback()
+
+    private let haptics = TrackpadHaptics()
+    private let player = ClickPlayer()
+    private var loaded = false
+
+    var hapticsEnabled = true
+    var soundEnabled = false
+    var volume: Double = 0.45 {
+        didSet { player.volume = volume }
+    }
+
+    /// Whether this Mac can do haptics at all.
+    var hapticsAvailable: Bool { haptics != nil }
+
+    private init() {
+        player.volume = volume
+    }
+
+    private func loadIfNeeded() {
+        guard !loaded else { return }
+        loaded = true
+        if let url = Bundle.main.url(forResource: "step", withExtension: "wav") {
+            try? player.load(url)
+            try? player.start()
+        }
+    }
+
+    /// One step through the switcher, or one card hovered.
+    func step() {
+        if hapticsEnabled, TrackpadHaptics.systemHapticsEnabled {
+            haptics?.tap(.light)
+        }
+        if soundEnabled {
+            loadIfNeeded()
+            player.play(intensity: 0.85)
+        }
+    }
+
+    /// Landing on a window — slightly firmer than a step.
+    func commit() {
+        if hapticsEnabled, TrackpadHaptics.systemHapticsEnabled {
+            haptics?.tap(.medium)
+        }
+        if soundEnabled {
+            loadIfNeeded()
+            player.play(intensity: 1.0)
+        }
+    }
+}

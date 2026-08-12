@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 
@@ -46,6 +47,48 @@ public final class Preferences {
 
     public var launchAtLogin: Bool = false { didSet { save("launchAtLogin", launchAtLogin) } }
 
+    // MARK: - Feel
+
+    /// A haptic tap on each switcher step — the trick borrowed from Scrolly.
+    public var hapticFeedback: Bool = true { didSet { save("hapticFeedback", hapticFeedback) } }
+
+    /// A click sound on each switcher step. Off by default; not everyone
+    /// wants their window switcher to be audible.
+    public var soundFeedback: Bool = false { didSet { save("soundFeedback", soundFeedback) } }
+
+    /// Releasing the modifier leaves the switcher up as a palette.
+    public var stickySwitcher: Bool = false { didSet { save("stickySwitcher", stickySwitcher) } }
+
+    /// Typing while the switcher is open filters the list.
+    public var typeToFilter: Bool = true { didSet { save("typeToFilter", typeToFilter) } }
+
+    /// Animate the preview panel in from the Dock icon.
+    public var animatePanel: Bool = true { didSet { save("animatePanel", animatePanel) } }
+
+    // MARK: - Privacy
+
+    /// Bundle identifiers whose thumbnails are blurred everywhere.
+    ///
+    /// Point it at a password manager or a banking app and its windows stop
+    /// being legible in previews, in the switcher, and in any screenshot or
+    /// screen share that catches them.
+    public var blurredBundleIDs: [String] = [] {
+        didSet { save("blurredBundleIDs", blurredBundleIDs) }
+    }
+
+    public func isBlurred(_ app: NSRunningApplication) -> Bool {
+        guard let id = app.bundleIdentifier else { return false }
+        return blurredBundleIDs.contains(id)
+    }
+
+    public func toggleBlur(_ bundleID: String) {
+        if let index = blurredBundleIDs.firstIndex(of: bundleID) {
+            blurredBundleIDs.remove(at: index)
+        } else {
+            blurredBundleIDs.append(bundleID)
+        }
+    }
+
     // MARK: - Persistence
 
     private init() {
@@ -61,6 +104,12 @@ public final class Preferences {
             switcherModifier = defaults.string(forKey: "switcherModifier") ?? "option"
             appCycleEnabled = defaults.bool(forKey: "appCycleEnabled")
             launchAtLogin = defaults.bool(forKey: "launchAtLogin")
+            hapticFeedback = defaults.bool(forKey: "hapticFeedback")
+            soundFeedback = defaults.bool(forKey: "soundFeedback")
+            stickySwitcher = defaults.bool(forKey: "stickySwitcher")
+            typeToFilter = defaults.bool(forKey: "typeToFilter")
+            animatePanel = defaults.bool(forKey: "animatePanel")
+            blurredBundleIDs = defaults.stringArray(forKey: "blurredBundleIDs") ?? []
         }
 
         // Guard against a zeroed or corrupt domain.
@@ -84,9 +133,17 @@ public final class Preferences {
         switcherEnabled = true
         switcherModifier = "option"
         appCycleEnabled = true
+        hapticFeedback = true
+        soundFeedback = false
+        stickySwitcher = false
+        typeToFilter = true
+        animatePanel = true
+        blurredBundleIDs = []
         loading = false
         for key in ["previewsEnabled", "thumbnailSize", "hideDelay",
-                    "switcherEnabled", "switcherModifier", "appCycleEnabled", "previewLayout"] {
+                    "switcherEnabled", "switcherModifier", "appCycleEnabled", "previewLayout",
+                    "hapticFeedback", "soundFeedback", "stickySwitcher", "typeToFilter",
+                    "animatePanel", "blurredBundleIDs"] {
             defaults.removeObject(forKey: key)
         }
     }

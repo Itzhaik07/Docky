@@ -265,3 +265,21 @@ enum WindowActions {
         AXUIElementPerformAction(element, kAXRaiseAction as CFString)
     }
 }
+
+extension WindowActions {
+    /// Ask an app to open a new window by synthesizing Command-N to it.
+    /// Universal because virtually every Mac app maps File ▸ New Window there;
+    /// apps without the menu item simply ignore it.
+    static func sendNewWindow(to app: NSRunningApplication) {
+        let source = CGEventSource(stateID: .combinedSessionState)
+        let nKey: CGKeyCode = 45
+        guard let down = CGEvent(keyboardEventSource: source, virtualKey: nKey, keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: nKey, keyDown: false)
+        else { return }
+        down.flags = .maskCommand
+        up.flags = .maskCommand
+        let pid = app.processIdentifier
+        down.postToPid(pid)
+        up.postToPid(pid)
+    }
+}

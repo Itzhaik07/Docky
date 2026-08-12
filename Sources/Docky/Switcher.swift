@@ -17,6 +17,8 @@ final class Switcher {
     }
 
     private var entries: [Entry] = []
+    /// The filtered subset actually shown and navigated.
+    private var visible: [Entry] = []
     private var selection = 0
     private var panel: NSPanel?
     private var hosting: NSHostingView<SwitcherStrip>?
@@ -46,6 +48,95 @@ final class Switcher {
         case .previous: advance(-1)
         case .commit: commit()
         case .cancel: close()
+        case .closeWindow: actOnSelection { WindowActions.close($0.snapshot.id) }
+        case .minimizeWindow: actOnSelection { WindowActions.minimize($0.snapshot.id) }
+        case .hideApp: actOnSelection { $0.app.hide() }
+        case .filter(let text): appendFilter(text)
+        case .backspace: backspaceFilter()
+        case .clearFilter: filter = ""; refilter()
+        }
+    }
+
+    // MARK: - Filtering
+
+    private(set) var filter = ""
+
+    private func appendFilter(_ text: String) {
+        filter += text
+        refilter()
+    }
+
+    private func backspaceFilter() {
+        guard !filter.isEmpty else { return }
+        filter.removeLast()
+        refilter()
+    }
+
+    /// Recompute the visible set, keeping the selection on the same window
+    /// where possible so typing doesn't yank the highlight around.
+    private func refilter() {
+        let selectedID = visible.indices.contains(selection) ? visible[selection].id : nil
+        visible = Self.match(entries, filter: filter)
+        if let selectedID, let index = visible.firstIndex(where: { $0.id == selectedID }) {
+            selection = index
+        } else {
+            selection = 0
+        }
+        present()
+        Feedback.shared.step()
+    }
+
+    /// Subsequence match on window title and app name — "chr" finds Chrome,
+    /// "gml" finds a Gmail tab. Ranked so app-name matches sort first.
+    private static func match(_ entries: [Entry], filter: String) -> [Entry] {
+        guard !filter.isEmpty else { return entries }
+        let needle = filter.lowercased()
+        return entries.filter { entry in
+            let title = entry.snapshot.title.lowercased()
+            let app = (entry.app.localizedName ?? "").lowercased()
+            return title.contains(needle) || app.contains(needle)
+                || isSubsequence(needle, of: app) || isSubsequence(needle, of: title)
+        }
+    }
+
+    private static func isSubsequence(_ needle: String, of haystack: String) -> Bool {
+        var iterator = haystack.makeIterator()
+        for character in needle {
+            var found = false
+            while let next = iterator.next() {
+                if next == character { found = true; break }
+            }
+            if !found { return false }
+        }
+        return true
+    }
+
+    /// Run an action on the selected window, then refresh in place so the
+    /// switcher stays usable — you can close five windows without leaving it.
+    private func actOnSelection(_ action: @escaping (Entry) -> Void) {
+        guard engaged, visible.indices.contains(selection) else { return }
+        let entry = visible[selection]
+        action(entry)
+        Feedback.shared.commit()
+        let token = session
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(280))
+            guard self.isCurrent(token) else { return }
+            let apps = Set(self.entries.map(\.app.processIdentifier))
+            for pid in apps { _ = await WindowStore.shared.refresh(pid: pid) }
+            guard self.isCurrent(token) else { return }
+            let refreshed = await self.collectEntries(
+                for: self.entries.map(\.app).reduce(into: [NSRunningApplication]()) { acc, app in
+                    if !acc.contains(where: { $0.processIdentifier == app.processIdentifier }) {
+                        acc.append(app)
+                    }
+                })
+            guard self.isCurrent(token) else { return }
+            if refreshed.isEmpty { self.close(); return }
+            self.entries = refreshed
+            self.visible = Self.match(refreshed, filter: self.filter)
+            self.selection = min(self.selection, max(0, self.visible.count - 1))
+            self.present()
         }
     }
 
@@ -86,6 +177,7 @@ final class Switcher {
         engaged = true
         session += 1
         pendingCommit = false
+        filter = ""
         let token = session
         let apps: [NSRunningApplication]
         switch scope {
@@ -101,6 +193,7 @@ final class Switcher {
             var collected = await self.collectEntries(for: apps)
             guard self.isCurrent(token) else { return }
             self.entries = collected
+            self.visible = collected
             self.selection = collected.count > 1 ? 1 : 0
             if collected.isEmpty {
                 // Nothing cached yet (fresh launch). Do one blocking round
@@ -111,9 +204,10 @@ final class Switcher {
                 collected = await self.collectEntries(for: Array(apps.prefix(2)))
                 guard self.isCurrent(token) else { return }
                 self.entries = collected
+                self.visible = collected
                 self.selection = collected.count > 1 ? 1 : 0
             }
-            guard !self.entries.isEmpty else {
+            guard !self.visible.isEmpty else {
                 // Genuinely nothing to switch between. Only this session may
                 // disarm the tap.
                 if self.isCurrent(token) {
@@ -135,36 +229,39 @@ final class Switcher {
             guard self.isCurrent(token) else { return }
             let refreshed = await self.collectEntries(for: apps)
             guard self.isCurrent(token), !refreshed.isEmpty else { return }
-            let selectedID = self.entries.indices.contains(self.selection)
-                ? self.entries[self.selection].id : nil
+            let selectedID = self.visible.indices.contains(self.selection)
+                ? self.visible[self.selection].id : nil
             self.entries = refreshed
+            self.visible = Self.match(refreshed, filter: self.filter)
             if let selectedID,
-               let index = refreshed.firstIndex(where: { $0.id == selectedID }) {
+               let index = self.visible.firstIndex(where: { $0.id == selectedID }) {
                 self.selection = index
             } else {
-                self.selection = min(self.selection, refreshed.count - 1)
+                self.selection = min(self.selection, max(0, self.visible.count - 1))
             }
             self.present()
         }
     }
 
     private func advance(_ delta: Int) {
-        guard engaged, !entries.isEmpty else { return }
-        selection = ((selection + delta) % entries.count + entries.count) % entries.count
+        guard engaged, !visible.isEmpty else { return }
+        selection = ((selection + delta) % visible.count + visible.count) % visible.count
         present()
+        Feedback.shared.step()
     }
 
     private func commit() {
         guard engaged else { return }
         // Option released before the list populated: defer the landing to the
         // engage Task rather than committing against a stale (or empty) list.
-        guard !entries.isEmpty else {
+        guard !visible.isEmpty else {
             pendingCommit = true
             return
         }
-        if entries.indices.contains(selection) {
-            let entry = entries[selection]
+        if visible.indices.contains(selection) {
+            let entry = visible[selection]
             WindowActions.focus(entry.snapshot.id, app: entry.app)
+            Feedback.shared.commit()
         }
         close()
     }
@@ -175,6 +272,8 @@ final class Switcher {
         // Clear session state: a premature commit against leftovers must be
         // a lost gesture, never a focus on last session's window.
         entries.removeAll()
+        visible.removeAll()
+        filter = ""
         selection = 0
         panel?.orderOut(nil)
         tap?.disengage()
@@ -184,14 +283,17 @@ final class Switcher {
 
     private func present() {
         let content = SwitcherStrip(
-            items: entries.map { entry in
+            filter: filter,
+            items: visible.map { entry in
                 SwitcherStrip.Item(
                     id: entry.snapshot.id,
                     title: entry.snapshot.title,
                     appName: entry.app.localizedName ?? "",
                     appIcon: entry.app.icon,
                     isMinimized: entry.snapshot.isMinimized,
-                    image: HandleTable.shared.image(for: entry.snapshot.id))
+                    image: HandleTable.shared.image(for: entry.snapshot.id),
+                    blurred: Preferences.shared.isBlurred(entry.app),
+                    tint: AppTint.color(for: entry.app))
             },
             selection: selection)
 
@@ -243,12 +345,71 @@ struct SwitcherStrip: View {
         let appIcon: NSImage?
         let isMinimized: Bool
         let image: CGImage?
+        let blurred: Bool
+        let tint: Color
     }
 
+    let filter: String
     let items: [Item]
     let selection: Int
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !filter.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Text(filter)
+                        .font(.system(size: 13, weight: .medium, design: .rounded))
+                    Text(items.isEmpty ? "no matches" : "\(items.count)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 12)
+            }
+            strip
+            HStack(spacing: 14) {
+                hint("W", "close")
+                hint("M", "minimize")
+                hint("H", "hide app")
+                if filter.isEmpty { hint("type", "filter") }
+            }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 12)
+        }
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+        .frame(maxWidth: 1200)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func hint(_ key: String, _ label: String) -> some View {
+        HStack(spacing: 4) {
+            Text(key)
+                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                .padding(.horizontal, 5).padding(.vertical, 2)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
+            Text(label)
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private var strip: some View {
+        if items.isEmpty {
+            Text("No windows match")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 40)
+        } else {
+            stripContent
+        }
+    }
+
+    private var stripContent: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 14) {
@@ -267,9 +428,6 @@ struct SwitcherStrip: View {
                 }
             }
         }
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
-        .frame(maxWidth: 1200)
-        .fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder
@@ -281,6 +439,13 @@ struct SwitcherStrip: View {
                         Image(decorative: image, scale: 1)
                             .resizable()
                             .aspectRatio(contentMode: .fit)
+                            .blur(radius: item.blurred ? 18 : 0)
+                            .overlay {
+                                if item.blurred {
+                                    Image(systemName: "eye.slash.fill")
+                                        .foregroundStyle(.white.opacity(0.8))
+                                }
+                            }
                     } else {
                         RoundedRectangle(cornerRadius: 8)
                             .fill(.quaternary)

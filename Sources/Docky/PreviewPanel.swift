@@ -6,13 +6,47 @@ import SwiftUI
 /// A non-activating panel: it must never steal focus from whatever the user
 /// is doing — hovering the Dock is a glance, not a context switch. Clicks
 /// inside it act without the panel ever becoming the active app.
+/// Hosting view that forwards scroll-wheel events, so scrolling over the
+/// panel steps through windows. (With Scrolly installed, that scroll clicks.)
+final class ScrollingHostingView<Content: View>: NSHostingView<Content> {
+    var onScrollStep: ((Int) -> Void)?
+    private var accumulated: CGFloat = 0
+
+    override func scrollWheel(with event: NSEvent) {
+        // Accumulate so a trackpad's fine-grained deltas don't fly through
+        // the list; one step per ~40 points of travel.
+        accumulated += event.scrollingDeltaY + event.scrollingDeltaX
+        while abs(accumulated) >= 40 {
+            let direction = accumulated > 0 ? -1 : 1
+            accumulated -= accumulated > 0 ? 40 : -40
+            onScrollStep?(direction)
+        }
+    }
+}
+
 @MainActor
 final class PreviewPanel {
 
     private var panel: NSPanel?
-    private var hosting: NSHostingView<PreviewStrip>?
+    private var hosting: ScrollingHostingView<PreviewStrip>?
     private var shownPID: pid_t = 0
     private var iconFrame: CGRect = .zero
+    private var shownWindows: [WindowSnapshot] = []
+    private var shownApp: NSRunningApplication?
+
+    /// Scroll over the panel to walk the list; a step focuses nothing, it
+    /// just moves a highlight, so it stays a glance rather than a commitment.
+    private var scrollSelection = 0
+
+    private func stepSelection(_ direction: Int) {
+        guard !shownWindows.isEmpty else { return }
+        scrollSelection = ((scrollSelection + direction) % shownWindows.count
+                           + shownWindows.count) % shownWindows.count
+        Feedback.shared.step()
+        if let app = shownApp {
+            WindowActions.focus(shownWindows[scrollSelection].id, app: app)
+        }
+    }
     private var dismissTimer: Timer?
     private var pointerMisses = 0
 
@@ -69,7 +103,18 @@ final class PreviewPanel {
             scrollCap: scrollCap,
             appIcon: app.icon,
             windows: windows,
+            blurred: Preferences.shared.isBlurred(app),
+            tint: AppTint.color(for: app),
             thumbnail: { HandleTable.shared.image(for: $0) },
+            onQuit: { [weak self] in app.terminate(); self?.hide() },
+            onHide: { [weak self] in app.hide(); self?.hide() },
+            onNewWindow: { [weak self] in
+                // The universal "new window" gesture: reactivate the app and
+                // send Cmd-N to it. Works for anything with a File > New.
+                app.activate()
+                WindowActions.sendNewWindow(to: app)
+                self?.hide()
+            },
             onSelect: { [weak self] id in
                 WindowActions.focus(id, app: app)
                 self?.hide()
@@ -90,7 +135,7 @@ final class PreviewPanel {
             panel = existing
             hosting?.rootView = content
         } else {
-            let hosting = NSHostingView(rootView: content)
+            let hosting = ScrollingHostingView(rootView: content)
             panel = NSPanel(
                 contentRect: .zero,
                 styleMask: [.borderless, .nonactivatingPanel],
@@ -107,11 +152,34 @@ final class PreviewPanel {
             self.hosting = hosting
         }
 
+        hosting?.onScrollStep = { [weak self] direction in
+            self?.stepSelection(direction)
+        }
+
         let size = hosting?.fittingSize ?? panel.contentView?.fittingSize ?? .zero
         let origin = position(size: size, iconFrame: iconFrame, side: side, on: screen)
+        let wasVisible = panel.isVisible
         panel.setFrame(CGRect(origin: origin, size: size), display: true)
-        panel.orderFrontRegardless()
 
+        // Bloom: fade the panel in on first appearance, honouring the
+        // system's Reduce Motion setting.
+        let animate = Preferences.shared.animatePanel
+            && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if !wasVisible && animate {
+            panel.alphaValue = 0
+            panel.orderFrontRegardless()
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.14
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panel.animator().alphaValue = 1
+            }
+        } else {
+            panel.alphaValue = 1
+            panel.orderFrontRegardless()
+        }
+
+        self.shownWindows = windows
+        self.shownApp = app
         self.iconFrame = iconFrame
         startDismissWatch()
     }
@@ -211,10 +279,16 @@ struct PreviewStrip: View {
     let scrollCap: CGFloat?
     let appIcon: NSImage?
     let windows: [WindowSnapshot]
+    let blurred: Bool
+    let tint: Color
     let thumbnail: (CGWindowID) -> CGImage?
+    let onQuit: () -> Void
+    let onHide: () -> Void
+    let onNewWindow: () -> Void
     let onSelect: (CGWindowID) -> Void
     let onClose: (CGWindowID) -> Void
     let onMinimize: (CGWindowID) -> Void
+    @State private var headerHovered = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -227,14 +301,39 @@ struct PreviewStrip: View {
                 Text(appName)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.secondary)
+                if blurred {
+                    Image(systemName: "eye.slash.fill")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 12)
+                if headerHovered {
+                    headerButton("plus.rectangle.on.rectangle", "New window", onNewWindow)
+                    headerButton("eye.slash", "Hide", onHide)
+                    headerButton("power", "Quit", onQuit)
+                }
             }
             .padding(.horizontal, 4)
+            .onHover { headerHovered = $0 }
 
             cardArea
         }
         .padding(10)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
         .fixedSize()
+    }
+
+    private func headerButton(_ symbol: String, _ help: String,
+                              _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 20, height: 18)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
     }
 
     @ViewBuilder
@@ -267,6 +366,8 @@ struct PreviewStrip: View {
             window: window,
             image: thumbnail(window.id),
             thumbHeight: thumbHeight,
+            blurred: blurred,
+            tint: tint,
             onSelect: onSelect,
             onClose: onClose,
             onMinimize: onMinimize)
@@ -277,6 +378,8 @@ private struct WindowCard: View {
     let window: WindowSnapshot
     let image: CGImage?
     let thumbHeight: CGFloat
+    let blurred: Bool
+    let tint: Color
     let onSelect: (CGWindowID) -> Void
     let onClose: (CGWindowID) -> Void
     let onMinimize: (CGWindowID) -> Void
@@ -290,6 +393,13 @@ private struct WindowCard: View {
                         Image(decorative: image, scale: 1)
                             .resizable()
                             .aspectRatio(contentMode: .fit)
+                            .blur(radius: blurred ? 18 : 0)
+                            .overlay {
+                                if blurred {
+                                    Image(systemName: "eye.slash.fill")
+                                        .foregroundStyle(.white.opacity(0.75))
+                                }
+                            }
                     } else {
                         RoundedRectangle(cornerRadius: 6)
                             .fill(.quaternary)
@@ -302,7 +412,7 @@ private struct WindowCard: View {
                 .opacity(window.isMinimized ? 0.55 : 1.0)
                 .overlay(
                     RoundedRectangle(cornerRadius: 6)
-                        .strokeBorder(hovering ? Color.accentColor : .clear, lineWidth: 2))
+                        .strokeBorder(hovering ? tint : .clear, lineWidth: 2))
 
                 // Traffic lights, shown on hover. They coexist with the
                 // minimized state — DockDoor replaces them with a status

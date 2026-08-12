@@ -79,6 +79,10 @@ struct SwitcherTab: View {
             Section {
                 Toggle("Switch within the current app", isOn: $prefs.appCycleEnabled)
                     .disabled(!prefs.switcherEnabled)
+                Toggle("Type to filter", isOn: $prefs.typeToFilter)
+                    .disabled(!prefs.switcherEnabled)
+                Toggle("Stay open after releasing the modifier", isOn: $prefs.stickySwitcher)
+                    .disabled(!prefs.switcherEnabled)
             } footer: {
                 Text("\(modifierSymbol)` cycles only the frontmost app's windows — different scope, different keys, no mode to remember.")
                     .font(.caption)
@@ -97,6 +101,31 @@ struct GeneralTab: View {
 
     var body: some View {
         Form {
+            Section {
+                Toggle("Haptic feedback", isOn: $prefs.hapticFeedback)
+                    .disabled(!Feedback.shared.hapticsAvailable)
+                Toggle("Click sound", isOn: $prefs.soundFeedback)
+                Toggle("Animate previews", isOn: $prefs.animatePanel)
+            } header: {
+                Text("Feel")
+            } footer: {
+                Text(Feedback.shared.hapticsAvailable
+                     ? "Each step through the switcher taps the trackpad, like a dial with detents."
+                     : "This Mac has no haptic trackpad, so haptics are unavailable.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
+                BlurList(prefs: prefs)
+            } header: {
+                Text("Blur these apps")
+            } footer: {
+                Text("Blurred apps stay unreadable in previews, in the switcher, and in anything that screenshots them. Good for password managers and banking.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             Section {
                 permissionRow("Accessibility", granted: axGranted,
                               anchor: "Privacy_Accessibility")
@@ -150,5 +179,39 @@ struct GeneralTab: View {
     private var version: String {
         let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"
         return "Version \(v)"
+    }
+}
+
+
+/// Pick which running apps get their thumbnails blurred.
+private struct BlurList: View {
+    @Bindable var prefs: Preferences
+    @State private var candidates: [NSRunningApplication] = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if candidates.isEmpty {
+                Text("No running apps found").font(.caption).foregroundStyle(.secondary)
+            }
+            ForEach(candidates, id: \.processIdentifier) { app in
+                if let id = app.bundleIdentifier {
+                    Toggle(isOn: Binding(
+                        get: { prefs.blurredBundleIDs.contains(id) },
+                        set: { _ in prefs.toggleBlur(id) })) {
+                        HStack(spacing: 6) {
+                            if let icon = app.icon {
+                                Image(nsImage: icon).resizable().frame(width: 16, height: 16)
+                            }
+                            Text(app.localizedName ?? id)
+                        }
+                    }
+                }
+            }
+        }
+        .onAppear {
+            candidates = NSWorkspace.shared.runningApplications
+                .filter { $0.activationPolicy == .regular && $0.bundleIdentifier != nil }
+                .sorted { ($0.localizedName ?? "") < ($1.localizedName ?? "") }
+        }
     }
 }

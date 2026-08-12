@@ -102,6 +102,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         switcherTap.setModifier(prefs.switcherModifier)
         switcherTap.setAppCycleEnabled(prefs.appCycleEnabled)
+        switcherTap.setSticky(prefs.stickySwitcher)
+        switcherTap.setTypeToFilter(prefs.typeToFilter)
+
+        Feedback.shared.hapticsEnabled = prefs.hapticFeedback
+        Feedback.shared.soundEnabled = prefs.soundFeedback
         if prefs.switcherEnabled {
             switcherTap.start()
         } else {
@@ -129,6 +134,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = prefs.switcherModifier
             _ = prefs.appCycleEnabled
             _ = prefs.launchAtLogin
+            _ = prefs.stickySwitcher
+            _ = prefs.typeToFilter
+            _ = prefs.hapticFeedback
+            _ = prefs.soundFeedback
         } onChange: { [weak self] in
             DispatchQueue.main.async {
                 guard let self else { return }
