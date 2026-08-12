@@ -71,6 +71,17 @@ final class PreviewPanel {
     /// that follows can't be read as "the pointer left".
     private var interactionGraceUntil: Date = .distantPast
 
+    /// True for a panel summoned by keyboard rather than by hovering.
+    ///
+    /// Such a panel must NOT be dismissed by the pointer-outside poll: the
+    /// pointer is wherever the user left it, typically nowhere near the
+    /// panel, so polling would hide it within a few ticks and the feature
+    /// would appear not to work at all. It dismisses on a click outside, on
+    /// the next Dock hover, or once the pointer has entered it and left again.
+    private var keyboardInvoked = false
+    private var pointerHasEntered = false
+    private var outsideClickMonitor: Any?
+
     /// Call when the user acts inside the panel.
     private func noteInteraction() {
         interactionGraceUntil = Date().addingTimeInterval(1.0)
@@ -105,6 +116,9 @@ final class PreviewPanel {
     /// Show the panel centred on the pointer's screen, for the keyboard route
     /// where there is no Dock icon to anchor to.
     func showCentered(app: NSRunningApplication, windows: [WindowSnapshot]) {
+        keyboardInvoked = true
+        pointerHasEntered = false
+        installOutsideClickMonitor()
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { $0.frame.contains(mouse) }
             ?? NSScreen.main ?? NSScreen.screens[0]
@@ -285,6 +299,16 @@ final class PreviewPanel {
     /// so both dismissal paths honour the user's Hide delay setting.
     var hideDelay: TimeInterval { Preferences.shared.hideDelay }
 
+    /// Dismiss a keyboard-summoned panel when the user clicks elsewhere.
+    private func installOutsideClickMonitor() {
+        guard outsideClickMonitor == nil else { return }
+        outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown]
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.hide() }
+        }
+    }
+
     private func startDismissWatch() {
         pointerMisses = 0
         guard dismissTimer == nil else { return }
@@ -297,6 +321,16 @@ final class PreviewPanel {
         guard let panel, panel.isVisible else { return }
         guard Date() >= interactionGraceUntil else { pointerMisses = 0; return }
         let mouse = NSEvent.mouseLocation
+        // A keyboard-summoned panel only becomes pointer-dismissable once the
+        // pointer has actually visited it. Otherwise it would vanish a few
+        // ticks after appearing, because the pointer never went near it.
+        if keyboardInvoked, !pointerHasEntered {
+            if panel.frame.insetBy(dx: -8, dy: -8).contains(mouse) {
+                pointerHasEntered = true
+            }
+            pointerMisses = 0
+            return
+        }
         // Inset generously: the corridor between icon and panel must not
         // count as "outside" while the pointer travels it.
         let overPanel = panel.frame.insetBy(dx: -24, dy: -24).contains(mouse)
@@ -326,6 +360,12 @@ final class PreviewPanel {
 
     func hide() {
         let wasVisible = panel?.isVisible ?? false
+        keyboardInvoked = false
+        pointerHasEntered = false
+        if let monitor = outsideClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            outsideClickMonitor = nil
+        }
         lastHoveredCard = 0
         peekTimer?.invalidate()
         peekTimer = nil

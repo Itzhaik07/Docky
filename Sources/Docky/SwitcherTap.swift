@@ -139,8 +139,21 @@ final class SwitcherTap: @unchecked Sendable {
     private static let deleteKey: Int64 = 51
     private static let leftKey: Int64 = 123
     private static let rightKey: Int64 = 124
-    /// Keycodes for the top-row digits 1…9.
-    private static let digitKeys: [Int64: Int] = [
+    /// Which digit a key means, matched by the character it produces rather
+    /// than by keycode. On a French AZERTY layout the top row is punctuation
+    /// unshifted, and on others the digits sit elsewhere entirely — the same
+    /// bug already fixed for the app-cycle binding, which this inherited.
+    private static func digit(from character: String?, keyCode: Int64) -> Int? {
+        if let character, let value = Int(character), (1...9).contains(value) {
+            return value
+        }
+        // Fall back to the US physical positions, so a layout whose digits
+        // need Shift still responds where the numbers are printed.
+        return usDigitKeys[keyCode]
+    }
+
+    /// US keycodes for the top-row digits 1…9.
+    private static let usDigitKeys: [Int64: Int] = [
         18: 1, 19: 2, 20: 3, 21: 4, 23: 5, 22: 6, 26: 7, 28: 8, 25: 9,
     ]
 
