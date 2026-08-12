@@ -235,6 +235,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window.styleMask = [.titled, .closable, .miniaturizable]
             window.toolbarStyle = .preference
             window.isReleasedWhenClosed = false
+            // One height for every tab: NSTabViewController sizes to whatever
+            // is selected, so tabs would otherwise jump about, and a short tab
+            // left a large dead area under its content.
+            window.setContentSize(NSSize(width: 460, height: 520))
             window.center()
             settingsWindow = window
         }

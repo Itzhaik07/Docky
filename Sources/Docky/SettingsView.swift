@@ -80,7 +80,7 @@ struct PreviewsTab: View {
 
         }
         .formStyle(.grouped)
-        .frame(width: 460)
+        .frame(width: 460, height: 470)
     }
 
     @ViewBuilder
@@ -135,7 +135,7 @@ struct SwitcherTab: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 460)
+        .frame(width: 460, height: 470)
     }
 }
 
@@ -190,7 +190,7 @@ struct AppearanceTab: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 460)
+        .frame(width: 460, height: 470)
     }
 }
 
@@ -198,58 +198,113 @@ struct AppsTab: View {
     @Bindable var prefs: Preferences
     @State private var apps: [NSRunningApplication] = []
 
+    // Column widths, shared by the header and every row so they line up.
+    private let blurWidth: CGFloat = 44
+    private let offWidth: CGFloat = 38
+    private let layoutWidth: CGFloat = 92
+
     var body: some View {
-        Form {
-            Section {
-                if apps.isEmpty {
-                    Text("No running apps found").font(.caption).foregroundStyle(.secondary)
-                }
-                ForEach(apps, id: \.processIdentifier) { app in
-                    if let id = app.bundleIdentifier {
-                        HStack(spacing: 8) {
-                            if let icon = app.icon {
-                                Image(nsImage: icon).resizable().frame(width: 18, height: 18)
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            Divider()
+
+            if apps.isEmpty {
+                Spacer()
+                Text("No running apps")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                Spacer()
+            } else {
+                // Scrolls, and fills the height the tab window gives us —
+                // the old version was a fixed-height Form that left a large
+                // dead area below and clipped its own columns.
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(apps, id: \.processIdentifier) { app in
+                            if let id = app.bundleIdentifier {
+                                row(app: app, bundleID: id)
+                                Divider().opacity(0.4)
                             }
-                            Text(app.localizedName ?? id)
-                            Spacer()
-                            Toggle("Blur", isOn: Binding(
-                                get: { prefs.blurredBundleIDs.contains(id) },
-                                set: { _ in prefs.toggleBlur(id) }))
-                                .toggleStyle(.checkbox)
-                            Toggle("Off", isOn: Binding(
-                                get: { prefs.excludedBundleIDs.contains(id) },
-                                set: { _ in prefs.toggleExcluded(id) }))
-                                .toggleStyle(.checkbox)
-                            Picker("", selection: Binding(
-                                get: { prefs.appLayouts[id] ?? "default" },
-                                set: { prefs.setLayout($0, for: id) })) {
-                                Text("Default").tag("default")
-                                Text("Row").tag("horizontal")
-                                Text("Stack").tag("vertical")
-                            }
-                            .labelsHidden()
-                            .frame(width: 92)
                         }
                     }
                 }
-            } header: {
-                HStack {
-                    Text("Per-app")
-                    Spacer()
-                    Text("Blur   Off   Layout").font(.caption2).foregroundStyle(.secondary)
-                }
-            } footer: {
-                Text("**Blur** keeps an app's thumbnails unreadable everywhere — good for password managers and banking, including in screenshots and screen shares. **Off** disables previews for that app entirely. **Layout** overrides the global arrangement for just that app.")
-                    .font(.caption).foregroundStyle(.secondary)
             }
+
+            Divider()
+            Text("**Blur** keeps an app's thumbnails unreadable everywhere — good for password managers and banking, including in screenshots and screen shares. **Off** disables previews for that app entirely. **Layout** overrides the global arrangement for just that app.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(12)
         }
-        .formStyle(.grouped)
-        .frame(width: 560)
-        .onAppear {
-            apps = NSWorkspace.shared.runningApplications
-                .filter { $0.activationPolicy == .regular && $0.bundleIdentifier != nil }
-                .sorted { ($0.localizedName ?? "") < ($1.localizedName ?? "") }
+        .frame(width: 460)
+        .onAppear(perform: reload)
+        .onReceive(NotificationCenter.default.publisher(
+            for: NSWorkspace.didLaunchApplicationNotification)) { _ in reload() }
+        .onReceive(NotificationCenter.default.publisher(
+            for: NSWorkspace.didTerminateApplicationNotification)) { _ in reload() }
+    }
+
+    private var header: some View {
+        HStack(spacing: 0) {
+            Text("Application")
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text("Blur").frame(width: blurWidth)
+            Text("Off").frame(width: offWidth)
+            Text("Layout").frame(width: layoutWidth, alignment: .leading)
         }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+    }
+
+    private func row(app: NSRunningApplication, bundleID id: String) -> some View {
+        HStack(spacing: 0) {
+            HStack(spacing: 8) {
+                if let icon = app.icon {
+                    Image(nsImage: icon).resizable().frame(width: 18, height: 18)
+                }
+                Text(app.localizedName ?? id)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            // Labels live in the header only — repeating them beside each
+            // checkbox was what pushed the columns off both edges.
+            Toggle("", isOn: Binding(
+                get: { prefs.blurredBundleIDs.contains(id) },
+                set: { _ in prefs.toggleBlur(id) }))
+                .labelsHidden()
+                .frame(width: blurWidth)
+
+            Toggle("", isOn: Binding(
+                get: { prefs.excludedBundleIDs.contains(id) },
+                set: { _ in prefs.toggleExcluded(id) }))
+                .labelsHidden()
+                .frame(width: offWidth)
+
+            Picker("", selection: Binding(
+                get: { prefs.appLayouts[id] ?? "default" },
+                set: { prefs.setLayout($0, for: id) })) {
+                Text("Default").tag("default")
+                Text("Row").tag("horizontal")
+                Text("Stack").tag("vertical")
+            }
+            .labelsHidden()
+            .frame(width: layoutWidth)
+            .disabled(prefs.excludedBundleIDs.contains(id))
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+    }
+
+    private func reload() {
+        apps = NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular && $0.bundleIdentifier != nil }
+            .sorted { ($0.localizedName ?? "") < ($1.localizedName ?? "") }
     }
 }
 
