@@ -4,12 +4,13 @@ import UniformTypeIdentifiers
 
 /// Contents preview for folder and Trash items in the Dock.
 ///
-/// Hover a folder → a grid of what's inside, click to open a file, header
-/// button to open the folder itself in Finder. The Trash gets the same
-/// treatment — you can see what's in it before deciding anything. There is
-/// deliberately **no Empty Trash button**: it's destructive, it would need
-/// Finder automation permission, and a hover panel is the wrong place for
-/// an irreversible act.
+/// Hover a folder → a grid of what's inside with real content previews,
+/// click to open a file, header button to reveal the folder in Finder. The
+/// Trash gets the same treatment plus an Empty button.
+///
+/// Emptying is irreversible, so it asks first — and it deletes the Trash's
+/// contents directly rather than driving Finder, which would need Automation
+/// permission on top of the Full Disk Access the read already requires.
 @MainActor
 final class FolderPanel {
 
@@ -100,6 +101,10 @@ final class FolderPanel {
                 NSWorkspace.shared.open(URL(string:
                     "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
                 self?.hide()
+            },
+            isTrash: Self.isTrash(url),
+            onEmptyTrash: { [weak self] in
+                self?.confirmEmptyTrash(url)
             })
 
         let panel: NSPanel
@@ -169,7 +174,8 @@ final class FolderPanel {
         // Release the grid's icons with the panel.
         hosting?.rootView = FolderGrid(title: "", entries: [], overflow: 0,
                                        state: .empty, onOpen: { _ in },
-                                       onReveal: {}, onGrantAccess: {})
+                                       onReveal: {}, onGrantAccess: {},
+                                       isTrash: false, onEmptyTrash: {})
         if wasVisible { onVisibilityChange?() }
     }
 
@@ -193,6 +199,75 @@ final class FolderPanel {
             let needed = max(1, Int((Preferences.shared.hideDelay / 0.15).rounded()))
             if pointerMisses >= needed { hide() }
         }
+    }
+
+    // MARK: - Emptying the Trash
+
+    nonisolated static func isTrash(_ url: URL) -> Bool {
+        url.lastPathComponent == ".Trash"
+            || url.path.hasSuffix("/.Trash")
+    }
+
+    /// Ask before deleting. This is the only irreversible thing Docky can do,
+    /// and it must never happen from a stray click on a hover panel.
+    private func confirmEmptyTrash(_ url: URL) {
+        let (count, bytes) = Self.trashSize(url)
+        guard count > 0 else { return }
+        hide()
+
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Empty the Trash?"
+        let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        alert.informativeText = count == 1
+            ? "1 item (\(size)) will be deleted immediately. You can't undo this."
+            : "\(count) items (\(size)) will be deleted immediately. You can't undo this."
+        alert.addButton(withTitle: "Empty Trash")
+        alert.addButton(withTitle: "Cancel")
+        alert.buttons.first?.hasDestructiveAction = true
+
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+
+        Task.detached(priority: .userInitiated) {
+            let failures = Self.emptyTrash(url)
+            await MainActor.run {
+                guard failures > 0 else { return }
+                let problem = NSAlert()
+                problem.alertStyle = .warning
+                problem.messageText = "Some items couldn't be deleted"
+                problem.informativeText =
+                    "\(failures) item(s) were left in the Trash. They may be locked, in use, or need Full Disk Access."
+                problem.runModal()
+            }
+        }
+    }
+
+    nonisolated private static func trashSize(_ url: URL) -> (count: Int, bytes: Int64) {
+        let fm = FileManager.default
+        guard let items = try? fm.contentsOfDirectory(
+            at: url, includingPropertiesForKeys: [.totalFileAllocatedSizeKey],
+            options: []) else { return (0, 0) }
+        var bytes: Int64 = 0
+        for item in items {
+            let values = try? item.resourceValues(forKeys: [.totalFileAllocatedSizeKey])
+            bytes += Int64(values?.totalFileAllocatedSize ?? 0)
+        }
+        return (items.count, bytes)
+    }
+
+    /// Deletes each item, returning how many could not be removed. Deleting
+    /// the contents rather than the directory itself keeps ~/.Trash in place,
+    /// which macOS expects to exist.
+    nonisolated private static func emptyTrash(_ url: URL) -> Int {
+        let fm = FileManager.default
+        guard let items = try? fm.contentsOfDirectory(
+            at: url, includingPropertiesForKeys: nil, options: []) else { return 0 }
+        var failures = 0
+        for item in items {
+            do { try fm.removeItem(at: item) } catch { failures += 1 }
+        }
+        return failures
     }
 
     // MARK: - Directory listing
@@ -246,19 +321,26 @@ struct FolderGrid: View {
     let onOpen: (URL) -> Void
     let onReveal: () -> Void
     let onGrantAccess: () -> Void
+    let isTrash: Bool
+    let onEmptyTrash: () -> Void
 
-    private let columns = [GridItem(.adaptive(minimum: 76, maximum: 76), spacing: 8)]
+    private let columns = [GridItem(.adaptive(minimum: 104, maximum: 104), spacing: 10)]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
-                Image(systemName: "folder.fill")
+                Image(systemName: isTrash ? "trash" : "folder.fill")
                     .foregroundStyle(.secondary)
                     .font(.system(size: 12))
                 Text(title)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 12)
+                if isTrash, state == .listing {
+                    Button("Empty", action: onEmptyTrash)
+                        .controlSize(.small)
+                        .help("Delete everything in the Trash")
+                }
                 Button(action: onReveal) {
                     Image(systemName: "arrow.up.forward.app")
                         .font(.system(size: 11))
@@ -271,20 +353,14 @@ struct FolderGrid: View {
 
             switch state {
             case .empty:
-                Text("Empty")
-                    .font(.callout)
-                    .foregroundStyle(.tertiary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 24)
+                message(isTrash ? "Trash is empty" : "Empty", tone: .tertiary)
             case .unreadable:
-                Text("Can't read this folder")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 24)
+                message("Can't read this folder", tone: .secondary)
             case .needsFullDiskAccess:
                 VStack(spacing: 8) {
-                    Text("Docky needs Full Disk Access to read this")
+                    Text(isTrash
+                         ? "Docky needs Full Disk Access to read the Trash"
+                         : "Docky needs Full Disk Access to read this")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -294,7 +370,7 @@ struct FolderGrid: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 18)
             case .listing:
-                LazyVGrid(columns: columns, spacing: 10) {
+                LazyVGrid(columns: columns, spacing: 12) {
                     ForEach(entries) { entry in
                         FileCell(entry: entry, onOpen: onOpen)
                     }
@@ -307,40 +383,74 @@ struct FolderGrid: View {
                 }
             }
         }
-        .padding(10)
-        .frame(width: 356)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .padding(12)
+        .frame(width: 372)
+        .background(.regularMaterial.opacity(Preferences.shared.panelOpacity),
+                    in: RoundedRectangle(cornerRadius: Preferences.shared.cornerRadius))
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func message(_ text: String, tone: HierarchicalShapeStyle) -> some View {
+        Text(text)
+            .font(.callout)
+            .foregroundStyle(tone)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 24)
     }
 }
 
+/// One file: a real content preview when QuickLook can make one, the
+/// file-type icon until then.
 private struct FileCell: View {
     let entry: FolderPanel.Entry
     let onOpen: (URL) -> Void
     @State private var hovering = false
+    @State private var thumbnail: NSImage?
+
+    private let side: CGFloat = 72
 
     var body: some View {
-        VStack(spacing: 3) {
-            Image(nsImage: entry.icon)
-                .resizable()
-                .frame(width: 40, height: 40)
+        VStack(spacing: 5) {
+            Group {
+                if let image = thumbnail ?? FileThumbnails.shared.cached(for: entry.url) {
+                    Image(nsImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(maxWidth: side, maxHeight: side)
+                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                        .shadow(color: .black.opacity(0.22), radius: 2, y: 1)
+                } else {
+                    Image(nsImage: entry.icon)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: side * 0.78, height: side * 0.78)
+                }
+            }
+            .frame(width: side, height: side)
+
             Text(entry.name)
                 .font(.system(size: 10))
                 .lineLimit(2)
                 .multilineTextAlignment(.center)
                 .truncationMode(.middle)
-                .frame(width: 72)
+                .frame(width: 96)
                 .foregroundStyle(.secondary)
         }
-        .padding(4)
+        .padding(5)
         .background(
             RoundedRectangle(cornerRadius: 8)
-                .fill(hovering ? Color.primary.opacity(0.08) : .clear))
+                .fill(hovering ? Color.primary.opacity(0.10) : .clear))
         .contentShape(Rectangle())
         .onHover { value in
             hovering = value
             if value { Feedback.shared.glide() }
         }
         .onTapGesture { onOpen(entry.url) }
+        .task {
+            // Generate off the hover path; the icon shows until it lands.
+            FileThumbnails.shared.generate(for: entry.url, size: side * 2) {
+                thumbnail = FileThumbnails.shared.cached(for: entry.url)
+            }
+        }
     }
 }
