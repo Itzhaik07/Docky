@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private let dockWatcher = DockWatcher()
     private let previewPanel = PreviewPanel()
+    private let folderPanel = FolderPanel()
     private let switcher = Switcher()
     private let switcherTap = SwitcherTap()
     private var statusItem: NSStatusItem?
@@ -199,6 +200,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hideWorkItem?.cancel()
         hideWorkItem = nil
 
+        // Folder or Trash item → contents preview instead of windows.
+        if let item, item.runningApp == nil, let folderURL = item.folderURL {
+            lastHoverPID = 0
+            hoverGeneration += 1
+            previewPanel.hide()
+            Feedback.shared.glide()
+            folderPanel.show(folder: folderURL, title: item.title,
+                             nearIconFrame: item.iconFrame, dockFrame: item.dockFrame)
+            return
+        }
+
         guard let item, let app = item.runningApp else {
             lastHoverPID = 0
             hoverGeneration += 1
@@ -206,11 +218,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // without the panel vanishing en route.
             let work = DispatchWorkItem { [weak self] in
                 self?.previewPanel.hide()
+                self?.folderPanel.hide()
             }
             hideWorkItem = work
             DispatchQueue.main.asyncAfter(deadline: .now() + previewPanel.hideDelay, execute: work)
             return
         }
+
+        // An app hover replaces any folder preview.
+        folderPanel.hide()
 
         // A detent as the hover crosses onto a new app's icon — the finger
         // is on the trackpad (it's moving the pointer), so this is always felt.

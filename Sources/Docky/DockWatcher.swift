@@ -33,6 +33,9 @@ final class DockWatcher {
         /// callers must clear this rect rather than merely clearing the icon.
         let dockFrame: CGRect
         let runningApp: NSRunningApplication?
+        /// Set when the hovered item is a folder (or the Trash): the
+        /// directory to preview.
+        let folderURL: URL?
     }
 
     /// Convert an AX element's position/size to AppKit screen coordinates.
@@ -207,6 +210,15 @@ final class DockWatcher {
         let subrole = attr(kAXSubroleAttribute) as? String
         let isAppItem = subrole == "AXApplicationDockItem"
 
+        // Folders and the Trash get a contents preview instead of windows.
+        var folderURL: URL?
+        if subrole == "AXFolderDockItem" || subrole == "AXDirectoryDockItem" {
+            folderURL = attr(kAXURLAttribute) as? URL
+        } else if subrole == "AXTrashDockItem" {
+            folderURL = FileManager.default.urls(for: .trashDirectory,
+                                                 in: .userDomainMask).first
+        }
+
         let iconFrame = frame(of: item) ?? .zero
 
         // Resolve to a running app via the bundle behind the icon. Only real,
@@ -231,7 +243,8 @@ final class DockWatcher {
         }
 
         return HoveredItem(title: title, iconFrame: iconFrame,
-                           dockFrame: dockFrame, runningApp: running)
+                           dockFrame: dockFrame, runningApp: running,
+                           folderURL: folderURL)
     }
 
     // MARK: - AX helpers
