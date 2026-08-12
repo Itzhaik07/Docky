@@ -14,8 +14,10 @@ enum WindowCapture {
     /// - Parameter maxHeight: downsample to at most this many pixels tall.
     ///   A retina window is ~3000x2000 — roughly 24 MB — and keeping that to
     ///   render a 140pt card is why naive implementations of this app eat
-    ///   hundreds of megabytes. Pass nil for full resolution (Peek does).
-    static func capture(_ windowID: CGWindowID, maxHeight: CGFloat? = 320) -> CGImage? {
+    ///   hundreds of megabytes. The default covers the largest thumbnail the
+    ///   size slider allows (280pt at 2x), so big cards stay sharp.
+    ///   Pass nil for full resolution (Peek does).
+    static func capture(_ windowID: CGWindowID, maxHeight: CGFloat? = 600) -> CGImage? {
         var id = UInt32(windowID)
         let options: CGSWindowCaptureOptions = [.ignoreGlobalClipShape, .nominalResolution]
         guard let array = CGSHWCaptureWindowList(CGSMainConnectionID(), &id, 1, options),

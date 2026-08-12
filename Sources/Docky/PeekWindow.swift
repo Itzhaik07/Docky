@@ -99,27 +99,33 @@ final class PeekWindow {
     func hide() {
         panel?.orderOut(nil)
         shownID = 0
+        // Drop the full-resolution capture. SwiftUI holds it as long as it's
+        // the root view, so merely ordering the panel out pinned ~20 MB for
+        // the rest of the process's life.
+        hosting?.rootView = PeekView(image: nil, title: "", blurred: false)
     }
 }
 
 private struct PeekView: View {
-    let image: CGImage
+    let image: CGImage?
     let title: String
     let blurred: Bool
 
     var body: some View {
         VStack(spacing: 0) {
-            Image(decorative: image, scale: 1)
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .blur(radius: blurred ? 30 : 0)
-                .overlay {
-                    if blurred {
-                        Image(systemName: "eye.slash.fill")
-                            .font(.largeTitle)
-                            .foregroundStyle(.white.opacity(0.8))
+            if let image {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .blur(radius: blurred ? 30 : 0)
+                    .overlay {
+                        if blurred {
+                            Image(systemName: "eye.slash.fill")
+                                .font(.largeTitle)
+                                .foregroundStyle(.white.opacity(0.8))
+                        }
                     }
-                }
+            }
             Text(title.isEmpty ? "Untitled" : title)
                 .font(.system(size: 12, weight: .medium))
                 .lineLimit(1)

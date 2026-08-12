@@ -202,7 +202,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.previewPanel.hide()
             }
             hideWorkItem = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+            DispatchQueue.main.asyncAfter(deadline: .now() + previewPanel.hideDelay, execute: work)
             return
         }
 

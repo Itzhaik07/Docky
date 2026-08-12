@@ -68,6 +68,11 @@ final class DockWatcher {
     private var healthTimer: Timer?
 
     func start() {
+        // Idempotent: applyPreferences calls this on every preference change,
+        // and the old version stacked a new health timer each time. Those
+        // orphans kept re-attaching the Dock observer, so turning previews
+        // OFF silently turned itself back on.
+        guard healthTimer == nil else { return }
         attachToDock()
         // The Dock can be killed and relaunches with a new PID; our observer
         // dies silently with it. Cheap periodic revalidation, same approach

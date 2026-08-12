@@ -106,32 +106,45 @@ public final class Preferences {
         loading = true
         defer { loading = false }
 
-        if defaults.object(forKey: "previewsEnabled") != nil {
-            previewsEnabled = defaults.bool(forKey: "previewsEnabled")
-            thumbnailSize = defaults.double(forKey: "thumbnailSize")
-            hideDelay = defaults.double(forKey: "hideDelay")
-            previewLayout = defaults.string(forKey: "previewLayout") ?? "auto"
-            switcherEnabled = defaults.bool(forKey: "switcherEnabled")
-            switcherModifier = defaults.string(forKey: "switcherModifier") ?? "option"
-            appCycleEnabled = defaults.bool(forKey: "appCycleEnabled")
-            launchAtLogin = defaults.bool(forKey: "launchAtLogin")
-            hasSeenWelcome = defaults.bool(forKey: "hasSeenWelcome")
-            hapticFeedback = defaults.bool(forKey: "hapticFeedback")
-            soundFeedback = defaults.bool(forKey: "soundFeedback")
-            stickySwitcher = defaults.bool(forKey: "stickySwitcher")
-            typeToFilter = defaults.bool(forKey: "typeToFilter")
-            animatePanel = defaults.bool(forKey: "animatePanel")
-            peekEnabled = defaults.bool(forKey: "peekEnabled")
-            peekDelay = defaults.double(forKey: "peekDelay")
-            blurredBundleIDs = defaults.stringArray(forKey: "blurredBundleIDs") ?? []
+        // Load each key independently. The previous version gated the whole
+        // block on `previewsEnabled` existing — but that key is only written
+        // when the value CHANGES, and it defaults to true, so for most users
+        // it never existed and NOTHING was ever restored. Every setting
+        // silently reset on relaunch.
+        func bool(_ key: String, _ fallback: Bool) -> Bool {
+            defaults.object(forKey: key) == nil ? fallback : defaults.bool(forKey: key)
+        }
+        func number(_ key: String, _ fallback: Double) -> Double {
+            defaults.object(forKey: key) == nil ? fallback : defaults.double(forKey: key)
         }
 
-        // Guard against a zeroed or corrupt domain.
+        previewsEnabled = bool("previewsEnabled", true)
+        thumbnailSize = number("thumbnailSize", 140)
+        hideDelay = number("hideDelay", 0.3)
+        previewLayout = defaults.string(forKey: "previewLayout") ?? "auto"
+        peekEnabled = bool("peekEnabled", true)
+        peekDelay = number("peekDelay", 0.6)
+
+        switcherEnabled = bool("switcherEnabled", true)
+        switcherModifier = defaults.string(forKey: "switcherModifier") ?? "option"
+        appCycleEnabled = bool("appCycleEnabled", true)
+        stickySwitcher = bool("stickySwitcher", false)
+        typeToFilter = bool("typeToFilter", true)
+
+        hapticFeedback = bool("hapticFeedback", true)
+        soundFeedback = bool("soundFeedback", false)
+        animatePanel = bool("animatePanel", true)
+
+        launchAtLogin = bool("launchAtLogin", false)
+        hasSeenWelcome = bool("hasSeenWelcome", false)
+        blurredBundleIDs = defaults.stringArray(forKey: "blurredBundleIDs") ?? []
+
+        // Guard against a corrupt domain.
         if thumbnailSize < 80 || thumbnailSize > 400 { thumbnailSize = 140 }
         if hideDelay < 0.15 || hideDelay > 2.0 { hideDelay = 0.3 }
+        if peekDelay < 0.2 || peekDelay > 2.0 { peekDelay = 0.6 }
         if !["option", "control"].contains(switcherModifier) { switcherModifier = "option" }
         if !["auto", "horizontal", "vertical"].contains(previewLayout) { previewLayout = "auto" }
-        if peekDelay < 0.2 || peekDelay > 2.0 { peekDelay = 0.6 }
     }
 
     private func save(_ key: String, _ value: Any) {

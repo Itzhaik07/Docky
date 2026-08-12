@@ -18,7 +18,13 @@ final class Feedback {
     private var loaded = false
 
     var hapticsEnabled = true
-    var soundEnabled = false
+    var soundEnabled = false {
+        didSet {
+            guard soundEnabled != oldValue else { return }
+            // Don't keep an audio engine running for a disabled feature.
+            if soundEnabled { loadIfNeeded() } else { player.stop(); loaded = false }
+        }
+    }
     var volume: Double = 0.45 {
         didSet { player.volume = volume }
     }

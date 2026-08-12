@@ -84,6 +84,12 @@ final class SwitcherTap: @unchecked Sendable {
     /// keep going to the filter even after the modifier is released.
     private var filtering = false
 
+    /// Length of the filter as the tap understands it, so emptying it by
+    /// backspace can drop out of filtering mode. Without this the tap stayed
+    /// latched after the filter was cleared, silently killing W/M/H and
+    /// commit-on-release for the rest of the session.
+    private var filterLength = 0
+
     private static let tabKey: Int64 = 48
     private static let backtickKey: Int64 = 50
     private static let escapeKey: Int64 = 53
@@ -96,6 +102,9 @@ final class SwitcherTap: @unchecked Sendable {
     private static let hKey: Int64 = 4
 
     func start() {
+        // `thread` is cleared when the run loop exits, so a stopped or failed
+        // tap can be started again — previously a single failure left the
+        // switcher permanently dead with no way back.
         guard thread == nil else { return }
         let thread = Thread { [weak self] in self?.run() }
         thread.name = "com.itzhaik07.docky.switchertap"
@@ -117,6 +126,7 @@ final class SwitcherTap: @unchecked Sendable {
         CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) { [weak self] in
             self?.engaged = false
             self?.filtering = false
+            self?.filterLength = 0
         }
         CFRunLoopWakeUp(runLoop)
     }
@@ -177,12 +187,14 @@ final class SwitcherTap: @unchecked Sendable {
                     if key == Self.tabKey {
                         engaged = true
                         filtering = false
+                        filterLength = 0
                         send(.engage)
                         return nil   // swallow
                     }
                     if key == Self.backtickKey, appCycle {
                         engaged = true
                         filtering = false
+                        filterLength = 0
                         send(.engageApp)
                         return nil
                     }
@@ -215,23 +227,29 @@ final class SwitcherTap: @unchecked Sendable {
             case Self.escapeKey:
                 engaged = false
                 filtering = false
+                filterLength = 0
                 send(.cancel)
                 return nil
             case Self.returnKey:
                 engaged = false
                 filtering = false
+                filterLength = 0
                 send(.commit)
                 return nil
             case Self.deleteKey where typing:
+                if filterLength > 0 { filterLength -= 1 }
+                if filterLength == 0 { filtering = false }
                 send(.backspace)
                 return nil
             default:
                 break
             }
 
-            // Bare W/M/H act on the selected window — but only when they
-            // aren't being typed into a filter, and never with Command held.
-            if !filtering, !flags.contains(.maskCommand) {
+            // W/M/H act on the selected window ONLY while the modifier is
+            // still held. Without that condition a sticky session turns a
+            // bare `w` typed into your editor into "close that window" —
+            // destructive keystrokes from writing prose.
+            if !filtering, flags.contains(modifier), !flags.contains(.maskCommand) {
                 switch key {
                 case Self.wKey: send(.closeWindow); return nil
                 case Self.mKey: send(.minimizeWindow); return nil
@@ -244,13 +262,19 @@ final class SwitcherTap: @unchecked Sendable {
             if typing, !flags.contains(.maskCommand) {
                 var length = 0
                 var chars = [UniChar](repeating: 0, count: 4)
-                event.keyboardGetUnicodeString(maxStringLength: 4, actualStringLength: &length,
+                // Strip modifiers before decoding: with Option held the OS
+                // composes accented glyphs (Option+a → "å"), so the filter
+                // never saw the letter the user actually pressed.
+                let plain = event.copy() ?? event
+                plain.flags = []
+                plain.keyboardGetUnicodeString(maxStringLength: 4, actualStringLength: &length,
                                                unicodeString: &chars)
                 if length > 0 {
                     let text = String(utf16CodeUnits: chars, count: length)
                     if let scalar = text.unicodeScalars.first,
                        !CharacterSet.controlCharacters.contains(scalar) {
                         filtering = true
+                        filterLength += 1
                         send(.filter(text))
                         return nil
                     }

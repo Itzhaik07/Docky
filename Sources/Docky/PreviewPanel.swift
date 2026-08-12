@@ -120,7 +120,11 @@ final class PreviewPanel {
         // with 15 windows doesn't build a panel taller than the display.
         let thumb = Preferences.shared.thumbnailSize
         let visible = screen.visibleFrame
-        let estimated = CGFloat(windows.count) * (thumb + 44) + 60
+        // Cards are ~1.6x as wide as tall, so the horizontal estimate must
+        // use width per card, not height — the old shared formula massively
+        // under-estimated a row and let wide panels run off the screen.
+        let perCard = vertical ? (thumb + 44) : (thumb * 1.6 + 10)
+        let estimated = CGFloat(windows.count) * perCard + 60
         let axisRoom = (vertical ? visible.height : visible.width) - 60
         let scrollCap: CGFloat? = estimated > axisRoom ? axisRoom : nil
 
@@ -228,6 +232,12 @@ final class PreviewPanel {
             panel.orderFrontRegardless()
         }
 
+        // A peeked window that has just disappeared from the strip (closed
+        // from under us) must not keep showing a stale capture.
+        if peek.shownWindowID != 0,
+           !windows.contains(where: { $0.id == peek.shownWindowID }) {
+            peek.hide()
+        }
         self.shownWindows = windows
         self.shownApp = app
         if !dockFrame.isEmpty { self.shownDockFrame = dockFrame }
@@ -240,6 +250,10 @@ final class PreviewPanel {
     /// outlive the hover that caused it. While visible (and only then), poll
     /// the pointer: outside both the panel and the icon for two consecutive
     /// ticks (~300 ms) means the user has moved on.
+    /// The grace period used when the Dock itself reports the pointer leaving,
+    /// so both dismissal paths honour the user's Hide delay setting.
+    var hideDelay: TimeInterval { Preferences.shared.hideDelay }
+
     private func startDismissWatch() {
         pointerMisses = 0
         guard dismissTimer == nil else { return }

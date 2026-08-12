@@ -40,6 +40,22 @@ final class Switcher {
     /// tap's thread-local engaged flag.
     var tap: SwitcherTap?
 
+    /// Watches for a click anywhere outside our panel while the switcher is
+    /// up without a modifier held (sticky mode, or an active filter). Without
+    /// it, such a session had exactly two exits — Escape and Return — and a
+    /// user who clicked away was left with a panel on screen and a tap
+    /// swallowing their keyboard.
+    private var outsideClickMonitor: Any?
+
+    private func installOutsideClickMonitor() {
+        guard outsideClickMonitor == nil else { return }
+        outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown]
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.close() }
+        }
+    }
+
     func handle(_ command: SwitcherTap.Command) {
         switch command {
         case .engage: engage(scope: .allApps)
@@ -200,8 +216,12 @@ final class Switcher {
             var collected = await self.collectEntries(for: apps)
             guard self.isCurrent(token) else { return }
             self.entries = collected
-            self.visible = collected
-            self.selection = collected.count > 1 ? 1 : 0
+            // Respect any filter typed while we were awaiting — assigning
+            // `visible = collected` unconditionally threw it away, so the
+            // strip showed the filter while the selection ignored it and the
+            // wrong window got focused.
+            self.visible = Self.match(collected, filter: self.filter)
+            self.selection = self.visible.count > 1 ? 1 : 0
             if collected.isEmpty {
                 // Nothing cached yet (fresh launch). Do one blocking round
                 // over the two most recent apps so the panel isn't empty.
@@ -211,8 +231,8 @@ final class Switcher {
                 collected = await self.collectEntries(for: Array(apps.prefix(2)))
                 guard self.isCurrent(token) else { return }
                 self.entries = collected
-                self.visible = collected
-                self.selection = collected.count > 1 ? 1 : 0
+                self.visible = Self.match(collected, filter: self.filter)
+                self.selection = self.visible.count > 1 ? 1 : 0
             }
             guard !self.visible.isEmpty else {
                 // Genuinely nothing to switch between. Only this session may
@@ -261,8 +281,15 @@ final class Switcher {
         guard engaged else { return }
         // Option released before the list populated: defer the landing to the
         // engage Task rather than committing against a stale (or empty) list.
+        // But only while the list could still arrive — if a filter has simply
+        // matched nothing, there is nothing to wait for and deferring would
+        // strand the panel on screen with no way to dismiss it.
         guard !visible.isEmpty else {
-            pendingCommit = true
+            if entries.isEmpty && filter.isEmpty {
+                pendingCommit = true
+            } else {
+                close()
+            }
             return
         }
         if visible.indices.contains(selection) {
@@ -276,6 +303,10 @@ final class Switcher {
     private func close() {
         engaged = false
         pendingCommit = false
+        if let monitor = outsideClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            outsideClickMonitor = nil
+        }
         // Clear session state: a premature commit against leftovers must be
         // a lost gesture, never a focus on last session's window.
         entries.removeAll()
@@ -283,14 +314,33 @@ final class Switcher {
         filter = ""
         selection = 0
         panel?.orderOut(nil)
+        // Release the session's thumbnails: SwiftUI retains every CGImage in
+        // the strip's Items for as long as it is the root view, which kept a
+        // whole session's captures alive past the cache's own budget.
+        hosting?.rootView = SwitcherStrip(filter: "", onPick: { _ in },
+                                          items: [], selection: 0)
         tap?.disengage()
     }
 
     // MARK: - Presentation
 
     private func present() {
+        // A late command (a filter character racing a close) must not
+        // resurrect an orphan panel that nothing can dismiss.
+        guard engaged else { return }
+        // A modifier-free session (sticky, or filtering) needs mouse exits.
+        if Preferences.shared.stickySwitcher || !filter.isEmpty {
+            installOutsideClickMonitor()
+        }
+
         let content = SwitcherStrip(
             filter: filter,
+            onPick: { [weak self] id in
+                guard let self, let index = self.visible.firstIndex(where: { $0.id == id })
+                else { return }
+                self.selection = index
+                self.commit()
+            },
             items: visible.map { entry in
                 SwitcherStrip.Item(
                     id: entry.snapshot.id,
@@ -357,6 +407,7 @@ struct SwitcherStrip: View {
     }
 
     let filter: String
+    let onPick: (CGWindowID) -> Void
     let items: [Item]
     let selection: Int
 
@@ -423,6 +474,8 @@ struct SwitcherStrip: View {
                     ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                         card(item, selected: index == selection)
                             .id(item.id)
+                            .contentShape(Rectangle())
+                            .onTapGesture { onPick(item.id) }
                     }
                 }
                 .padding(16)
