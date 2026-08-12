@@ -26,7 +26,7 @@ final class PeekWindow {
               avoiding panelFrame: CGRect, on screen: NSScreen) {
         // Capture fresh at full resolution — the cached thumbnail is sized
         // for a card and would look like a blown-up postage stamp.
-        let image = WindowCapture.capture(window.id)
+        let image = WindowCapture.capture(window.id, maxHeight: nil)
             ?? HandleTable.shared.image(for: window.id)
         guard let image else { return }
 

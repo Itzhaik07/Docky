@@ -28,9 +28,11 @@ final class HandleTable {
     private let images = NSCache<NSNumber, CGImage>()
 
     private init() {
-        // ~24 windows of retina thumbnails, evicted under memory pressure.
-        // DockDoor has no eviction at all (~7.7 MB per window, forever).
-        images.totalCostLimit = 64 << 20
+        // Thumbnails are downsampled at capture (see WindowCapture), so this
+        // holds a great many of them. DockDoor has no eviction at all and
+        // retains full-resolution images forever (~7.7 MB per window).
+        images.totalCostLimit = 24 << 20
+        images.countLimit = 120
     }
 
     func setElement(_ element: AXUIElement, for id: CGWindowID) {

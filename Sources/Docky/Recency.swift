@@ -19,7 +19,6 @@ final class Recency {
     /// toggle lands on the exact window you left, even when both belong to
     /// the same app.
     private(set) var windowIDs: [CGWindowID] = []
-    private var focusTimer: Timer?
 
     private init() {
         // Seed with the current frontmost so the toggle works immediately
@@ -60,14 +59,12 @@ final class Recency {
 
     /// Record whichever window is focused right now.
     ///
-    /// There is no system notification for "the focused window changed within
-    /// an app", so this is polled — cheaply, and only for the frontmost app,
-    /// which is one accessibility read per tick.
+    /// Driven by `kAXFocusedWindowChangedNotification` from WindowObservers,
+    /// not polled. An earlier version polled every 0.7 s and was the app's
+    /// entire idle CPU cost; a menu bar utility that burns cycles doing
+    /// nothing is a menu bar utility people uninstall.
     func startTrackingFocusedWindow() {
-        guard focusTimer == nil else { return }
-        focusTimer = Timer.scheduledTimer(withTimeInterval: 0.7, repeats: true) { _ in
-            MainActor.assumeIsolated { Recency.shared.noteFocusedWindow() }
-        }
+        noteFocusedWindow()   // seed with the current front window
     }
 
     func noteFocusedWindow() {

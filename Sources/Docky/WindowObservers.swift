@@ -25,6 +25,11 @@ final class WindowObservers {
         kAXWindowDeminiaturizedNotification,
     ]
 
+    /// Focus changes update window recency immediately and cost nothing —
+    /// no refresh, no capture. Kept separate from the list above so it
+    /// bypasses the 300 ms window-churn debounce.
+    private static let focusNotification = kAXFocusedWindowChangedNotification
+
     private init() {}
 
     func start() {
@@ -69,11 +74,16 @@ final class WindowObservers {
         guard observers[pid] == nil else { return }
 
         var observer: AXObserver?
-        let callback: AXObserverCallback = { _, _, _, refcon in
+        let callback: AXObserverCallback = { _, _, notification, refcon in
             // refcon carries the pid directly — no object lifetime to manage.
             let pid = pid_t(Int(bitPattern: refcon))
+            let name = notification as String
             MainActor.assumeIsolated {
-                WindowObservers.shared.windowsChanged(for: pid)
+                if name == WindowObservers.focusNotification {
+                    Recency.shared.noteFocusedWindow()
+                } else {
+                    WindowObservers.shared.windowsChanged(for: pid)
+                }
             }
         }
         guard AXObserverCreate(pid, callback, &observer) == .success,
@@ -84,6 +94,8 @@ final class WindowObservers {
         let refcon = UnsafeMutableRawPointer(bitPattern: Int(pid))
 
         var added = false
+        _ = AXObserverAddNotification(observer, element,
+                                      Self.focusNotification as CFString, refcon)
         for name in Self.notifications {
             if AXObserverAddNotification(observer, element, name as CFString, refcon) == .success {
                 added = true
