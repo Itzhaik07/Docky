@@ -142,6 +142,10 @@ final class PreviewPanel {
             windows: windows,
             blurred: Preferences.shared.isBlurred(app),
             tint: AppTint.color(for: app),
+            showTitles: Preferences.shared.showTitles,
+            showNumbers: Preferences.shared.showNumbers,
+            opacity: Preferences.shared.panelOpacity,
+            radius: Preferences.shared.cornerRadius,
             highlighted: scrollSelection >= 0 && scrollSelection < windows.count
                 ? windows[scrollSelection].id : nil,
             thumbnail: { HandleTable.shared.image(for: $0) },
@@ -159,6 +163,7 @@ final class PreviewPanel {
             },
             onSelect: { [weak self] id in
                 WindowActions.focus(id, app: app)
+                if Preferences.shared.clickRaisesApp { app.activate() }
                 self?.hide()
             },
             onClose: { [weak self] id in
@@ -427,6 +432,10 @@ struct PreviewStrip: View {
     let windows: [WindowSnapshot]
     let blurred: Bool
     let tint: Color
+    let showTitles: Bool
+    let showNumbers: Bool
+    let opacity: Double
+    let radius: CGFloat
     let highlighted: CGWindowID?
     let thumbnail: (CGWindowID) -> CGImage?
     let onCardHover: (CGWindowID, Bool) -> Void
@@ -467,7 +476,8 @@ struct PreviewStrip: View {
             cardArea
         }
         .padding(10)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .background(.regularMaterial.opacity(opacity),
+                    in: RoundedRectangle(cornerRadius: radius))
         .fixedSize()
     }
 
@@ -496,6 +506,12 @@ struct PreviewStrip: View {
         }
     }
 
+    private func numberFor(_ window: WindowSnapshot) -> Int? {
+        guard showNumbers, let index = windows.firstIndex(where: { $0.id == window.id }),
+              index < 9 else { return nil }
+        return index + 1
+    }
+
     @ViewBuilder
     private var cards: some View {
         if vertical {
@@ -511,11 +527,13 @@ struct PreviewStrip: View {
 
     private func card(_ window: WindowSnapshot) -> some View {
         WindowCard(
+            number: numberFor(window),
             window: window,
             image: thumbnail(window.id),
             thumbHeight: thumbHeight,
             blurred: blurred,
             tint: tint,
+            showTitle: showTitles,
             highlighted: highlighted == window.id,
             onHover: onCardHover,
             onSelect: onSelect,
@@ -525,11 +543,13 @@ struct PreviewStrip: View {
 }
 
 private struct WindowCard: View {
+    let number: Int?
     let window: WindowSnapshot
     let image: CGImage?
     let thumbHeight: CGFloat
     let blurred: Bool
     let tint: Color
+    let showTitle: Bool
     let highlighted: Bool
     let onHover: (CGWindowID, Bool) -> Void
     let onSelect: (CGWindowID) -> Void
@@ -579,6 +599,17 @@ private struct WindowCard: View {
                     .padding(5)
                 }
 
+                if let number {
+                    Text("\(number)")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .frame(width: 18, height: 18)
+                        .background(Circle().fill(.black.opacity(0.55)))
+                        .padding(4)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity,
+                               alignment: .bottomLeading)
+                }
+
                 if window.isMinimized {
                     VStack {
                         Spacer()
@@ -592,7 +623,7 @@ private struct WindowCard: View {
                 }
             }
 
-            if !window.title.isEmpty {
+            if showTitle, !window.title.isEmpty {
                 Text(window.title)
                     .font(.caption2)
                     .lineLimit(1)

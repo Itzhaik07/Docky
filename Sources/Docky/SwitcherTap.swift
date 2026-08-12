@@ -27,6 +27,7 @@ final class SwitcherTap: @unchecked Sendable {
         case filter(String)  // a typed character appended to the filter
         case backspace       // Delete while engaged
         case clearFilter     // filter emptied
+        case pick(Int)       // 1-9 while engaged: jump to that window
     }
 
     var onCommand: (@Sendable (Command) -> Void)?
@@ -129,6 +130,11 @@ final class SwitcherTap: @unchecked Sendable {
     private static let deleteKey: Int64 = 51
     private static let leftKey: Int64 = 123
     private static let rightKey: Int64 = 124
+    /// Keycodes for the top-row digits 1…9.
+    private static let digitKeys: [Int64: Int] = [
+        18: 1, 19: 2, 20: 3, 21: 4, 23: 5, 22: 6, 26: 7, 28: 8, 25: 9,
+    ]
+
     private static let wKey: Int64 = 13
     private static let mKey: Int64 = 46
     private static let hKey: Int64 = 4

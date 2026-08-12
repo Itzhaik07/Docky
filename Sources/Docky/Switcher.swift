@@ -70,6 +70,7 @@ final class Switcher {
         case .filter(let text): appendFilter(text)
         case .backspace: backspaceFilter()
         case .clearFilter: filter = ""; refilter()
+        case .pick(let index): pick(index)
         }
     }
 
@@ -269,6 +270,14 @@ final class Switcher {
         }
     }
 
+    /// Jump straight to the nth visible window and commit.
+    private func pick(_ number: Int) {
+        let index = number - 1
+        guard engaged, visible.indices.contains(index) else { return }
+        selection = index
+        commit()
+    }
+
     private func advance(_ delta: Int) {
         guard engaged, !visible.isEmpty else { return }
         selection = ((selection + delta) % visible.count + visible.count) % visible.count
@@ -340,7 +349,7 @@ final class Switcher {
                 self.selection = index
                 self.commit()
             },
-            items: visible.map { entry in
+            items: visible.enumerated().map { index, entry in
                 SwitcherStrip.Item(
                     id: entry.snapshot.id,
                     title: entry.snapshot.title,
@@ -349,7 +358,8 @@ final class Switcher {
                     isMinimized: entry.snapshot.isMinimized,
                     image: HandleTable.shared.image(for: entry.snapshot.id),
                     blurred: Preferences.shared.isBlurred(entry.app),
-                    tint: AppTint.color(for: entry.app))
+                    tint: AppTint.color(for: entry.app),
+                    number: (Preferences.shared.showNumbers && index < 9) ? index + 1 : nil)
             },
             selection: selection)
 
@@ -403,6 +413,8 @@ struct SwitcherStrip: View {
         let image: CGImage?
         let blurred: Bool
         let tint: Color
+        /// 1-9 shortcut label, when within reach of a digit key.
+        let number: Int?
     }
 
     let filter: String
@@ -531,6 +543,16 @@ struct SwitcherStrip: View {
                         .resizable()
                         .frame(width: 26, height: 26)
                         .offset(x: 4, y: 4)
+                }
+                if let number = item.number {
+                    Text("\(number)")
+                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .frame(width: 20, height: 20)
+                        .background(Circle().fill(.black.opacity(0.55)))
+                        .padding(6)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity,
+                               alignment: .topLeading)
                 }
             }
             .padding(6)

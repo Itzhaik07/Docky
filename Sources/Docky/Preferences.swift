@@ -33,6 +33,65 @@ public final class Preferences {
     /// "auto" (match the Dock's orientation), "horizontal", or "vertical".
     public var previewLayout: String = "auto" { didSet { save("previewLayout", previewLayout) } }
 
+    /// How long the pointer must rest on an icon before a panel appears.
+    /// Zero feels instant but flashes panels at you while you sweep across
+    /// the Dock on the way somewhere else.
+    public var hoverDelay: Double = 0.18 { didSet { save("hoverDelay", hoverDelay) } }
+
+    /// Show each window's title beneath its thumbnail.
+    public var showTitles: Bool = true { didSet { save("showTitles", showTitles) } }
+
+    /// Number each card so 1-9 jumps straight to a window.
+    public var showNumbers: Bool = true { didSet { save("showNumbers", showNumbers) } }
+
+    /// Apps that get no previews at all.
+    public var excludedBundleIDs: [String] = [] {
+        didSet { save("excludedBundleIDs", excludedBundleIDs) }
+    }
+
+    public func isExcluded(_ app: NSRunningApplication) -> Bool {
+        guard let id = app.bundleIdentifier else { return false }
+        return excludedBundleIDs.contains(id)
+    }
+
+    public func toggleExcluded(_ bundleID: String) {
+        if let index = excludedBundleIDs.firstIndex(of: bundleID) {
+            excludedBundleIDs.remove(at: index)
+        } else {
+            excludedBundleIDs.append(bundleID)
+        }
+    }
+
+    // MARK: - Appearance
+
+    /// Panel background opacity, 0.3…1. Below 1 the material shows more of
+    /// what's behind it.
+    public var panelOpacity: Double = 1.0 { didSet { save("panelOpacity", panelOpacity) } }
+
+    /// Panel corner radius in points.
+    public var cornerRadius: Double = 14 { didSet { save("cornerRadius", cornerRadius) } }
+
+    /// "app" (tint from each app's icon), "accent" (system accent), or a
+    /// fixed colour name.
+    public var accentSource: String = "app" { didSet { save("accentSource", accentSource) } }
+
+    /// Fixed accent when accentSource is "custom", as a hue 0…1.
+    public var customAccentHue: Double = 0.58 { didSet { save("customAccentHue", customAccentHue) } }
+
+    /// "recency", "app" (the order the app reports), or "title".
+    public var windowSort: String = "recency" { didSet { save("windowSort", windowSort) } }
+
+    /// Include minimized windows in previews and the switcher.
+    public var includeMinimized: Bool = true { didSet { save("includeMinimized", includeMinimized) } }
+
+    /// Clicking a card focuses the window (false) or also raises the whole
+    /// app so its other windows come forward (true).
+    public var clickRaisesApp: Bool = false { didSet { save("clickRaisesApp", clickRaisesApp) } }
+
+    /// Show Docky's own menu bar icon. Hiding it is a common ask for menu
+    /// bar apps; relaunching Docky reopens Settings so it stays reachable.
+    public var showMenuBarIcon: Bool = true { didSet { save("showMenuBarIcon", showMenuBarIcon) } }
+
     // MARK: - Switcher
 
     public var switcherEnabled: Bool = true { didSet { save("switcherEnabled", switcherEnabled) } }
@@ -122,6 +181,18 @@ public final class Preferences {
         thumbnailSize = number("thumbnailSize", 140)
         hideDelay = number("hideDelay", 0.3)
         previewLayout = defaults.string(forKey: "previewLayout") ?? "auto"
+        hoverDelay = number("hoverDelay", 0.18)
+        showTitles = bool("showTitles", true)
+        showNumbers = bool("showNumbers", true)
+        showMenuBarIcon = bool("showMenuBarIcon", true)
+        excludedBundleIDs = defaults.stringArray(forKey: "excludedBundleIDs") ?? []
+        panelOpacity = number("panelOpacity", 1.0)
+        cornerRadius = number("cornerRadius", 14)
+        accentSource = defaults.string(forKey: "accentSource") ?? "app"
+        customAccentHue = number("customAccentHue", 0.58)
+        windowSort = defaults.string(forKey: "windowSort") ?? "recency"
+        includeMinimized = bool("includeMinimized", true)
+        clickRaisesApp = bool("clickRaisesApp", false)
         peekEnabled = bool("peekEnabled", true)
         peekDelay = number("peekDelay", 0.6)
 
@@ -143,6 +214,11 @@ public final class Preferences {
         if thumbnailSize < 80 || thumbnailSize > 400 { thumbnailSize = 140 }
         if hideDelay < 0.15 || hideDelay > 2.0 { hideDelay = 0.3 }
         if peekDelay < 0.2 || peekDelay > 2.0 { peekDelay = 0.6 }
+        if hoverDelay < 0 || hoverDelay > 1.0 { hoverDelay = 0.18 }
+        if panelOpacity < 0.3 || panelOpacity > 1.0 { panelOpacity = 1.0 }
+        if cornerRadius < 0 || cornerRadius > 32 { cornerRadius = 14 }
+        if !["app", "accent", "custom"].contains(accentSource) { accentSource = "app" }
+        if !["recency", "app", "title"].contains(windowSort) { windowSort = "recency" }
         if !["option", "control"].contains(switcherModifier) { switcherModifier = "option" }
         if !["auto", "horizontal", "vertical"].contains(previewLayout) { previewLayout = "auto" }
     }
@@ -158,6 +234,18 @@ public final class Preferences {
         thumbnailSize = 140
         hideDelay = 0.3
         previewLayout = "auto"
+        hoverDelay = 0.18
+        showTitles = true
+        showNumbers = true
+        showMenuBarIcon = true
+        excludedBundleIDs = []
+        panelOpacity = 1.0
+        cornerRadius = 14
+        accentSource = "app"
+        customAccentHue = 0.58
+        windowSort = "recency"
+        includeMinimized = true
+        clickRaisesApp = false
         switcherEnabled = true
         switcherModifier = "option"
         appCycleEnabled = true
@@ -173,7 +261,11 @@ public final class Preferences {
         for key in ["previewsEnabled", "thumbnailSize", "hideDelay",
                     "switcherEnabled", "switcherModifier", "appCycleEnabled", "previewLayout",
                     "hapticFeedback", "soundFeedback", "stickySwitcher", "typeToFilter",
-                    "animatePanel", "blurredBundleIDs", "peekEnabled", "peekDelay"] {
+                    "animatePanel", "blurredBundleIDs", "peekEnabled", "peekDelay",
+                    "hoverDelay", "showTitles", "showNumbers", "showMenuBarIcon",
+                    "excludedBundleIDs", "panelOpacity", "cornerRadius", "accentSource",
+                    "customAccentHue", "windowSort", "includeMinimized",
+                    "clickRaisesApp"] {
             defaults.removeObject(forKey: key)
         }
     }

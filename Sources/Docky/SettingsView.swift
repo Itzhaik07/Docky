@@ -3,9 +3,11 @@ import ServiceManagement
 
 // Docky's settings tabs. Stock SwiftUI grouped Forms, hosted in an
 // NSTabViewController with toolbar-style tabs (see App.openSettings) — the
-// same construction real macOS settings windows use. A SwiftUI TabView in a
-// plain window renders a segmented control floating under the title bar with
-// a visible seam; the toolbar tab style is the genuine article.
+// same construction real macOS settings windows use.
+//
+// Everything here is live: no apply button, no restart, no "changes take
+// effect next launch". Every value lands on the very next hover or keystroke.
+
 struct PreviewsTab: View {
     @Bindable var prefs: Preferences
 
@@ -21,56 +23,84 @@ struct PreviewsTab: View {
                     Text("Side by side").tag("horizontal")
                     Text("Stacked").tag("vertical")
                 }
+                Picker("Order windows by", selection: $prefs.windowSort) {
+                    Text("Most recently used").tag("recency")
+                    Text("App's own order").tag("app")
+                    Text("Title").tag("title")
+                }
+                Toggle("Include minimized windows", isOn: $prefs.includeMinimized)
+                Toggle("Show window titles", isOn: $prefs.showTitles)
+                Toggle("Number windows (press 1–9 to jump)", isOn: $prefs.showNumbers)
+            } header: {
+                Text("Contents")
             } footer: {
-                Text("Match the Dock stacks previews vertically when the Dock is on the left or right, and lays them in a row when it's at the bottom.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Text("Match the Dock stacks previews vertically beside a side Dock and lays them in a row under a bottom one.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
 
             Section {
-                LabeledContent("Thumbnail size") {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Slider(value: $prefs.thumbnailSize, in: 80...280)
-                        HStack {
-                            Text("Compact").font(.caption2).foregroundStyle(.secondary)
-                            Spacer()
-                            Text("Large").font(.caption2).foregroundStyle(.secondary)
-                        }
-                    }
-                }
+                slider("Thumbnail size", value: $prefs.thumbnailSize,
+                       range: 80...280, left: "Compact", right: "Large")
+                slider("Show after", value: $prefs.hoverDelay, range: 0...0.8,
+                       caption: prefs.hoverDelay < 0.02
+                           ? "Instantly — panels flash by as you sweep the Dock"
+                           : String(format: "%.2fs of resting on an icon", prefs.hoverDelay))
+                slider("Hide after", value: $prefs.hideDelay, range: 0.15...1.5,
+                       caption: String(format: "%.1fs after the pointer leaves", prefs.hideDelay))
+            } header: {
+                Text("Timing")
+            }
+
+            Section {
                 Toggle("Peek on hover", isOn: $prefs.peekEnabled)
                 if prefs.peekEnabled {
-                    LabeledContent("Peek after") {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Slider(value: $prefs.peekDelay, in: 0.2...1.5)
-                            Text(String(format: "%.1f seconds hovering a thumbnail", prefs.peekDelay))
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
+                    slider("Peek after", value: $prefs.peekDelay, range: 0.2...1.5,
+                           caption: String(format: "%.1fs hovering one thumbnail", prefs.peekDelay))
                 }
-                LabeledContent("Hide delay") {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Slider(value: $prefs.hideDelay, in: 0.15...1.5)
-                        Text(String(format: "%.1f seconds after the pointer leaves", prefs.hideDelay))
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                }
+            } footer: {
+                Text("Peek blooms a large, readable preview of the window you linger on.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
-            .disabled(!prefs.previewsEnabled)
+
+            Section {
+                Toggle("Clicking a window also raises its app",
+                       isOn: $prefs.clickRaisesApp)
+            } footer: {
+                Text("Off: only that window comes forward. On: the app's other windows come with it.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
-        .frame(width: 440)
+        .frame(width: 460)
+        .disabled(!prefs.previewsEnabled)
+    }
+
+    @ViewBuilder
+    private func slider(_ title: String, value: Binding<Double>,
+                        range: ClosedRange<Double>,
+                        left: String? = nil, right: String? = nil,
+                        caption: String? = nil) -> some View {
+        LabeledContent(title) {
+            VStack(alignment: .leading, spacing: 2) {
+                Slider(value: value, in: range)
+                if let left, let right {
+                    HStack {
+                        Text(left).font(.caption2).foregroundStyle(.secondary)
+                        Spacer()
+                        Text(right).font(.caption2).foregroundStyle(.secondary)
+                    }
+                } else if let caption {
+                    Text(caption).font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+        }
     }
 }
 
 struct SwitcherTab: View {
     @Bindable var prefs: Preferences
 
-    private var modifierSymbol: String {
-        prefs.switcherModifier == "control" ? "⌃" : "⌥"
-    }
+    private var symbol: String { prefs.switcherModifier == "control" ? "⌃" : "⌥" }
 
     var body: some View {
         Form {
@@ -80,28 +110,137 @@ struct SwitcherTab: View {
                     Text("Option ⌥").tag("option")
                     Text("Control ⌃").tag("control")
                 }
-                .disabled(!prefs.switcherEnabled)
             } footer: {
-                Text("\(modifierSymbol)Tab cycles all windows. Command-Tab stays Apple's.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Text("\(symbol)Tab cycles all windows. ⌘Tab stays Apple's.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
 
             Section {
                 Toggle("Switch within the current app", isOn: $prefs.appCycleEnabled)
-                    .disabled(!prefs.switcherEnabled)
                 Toggle("Type to filter", isOn: $prefs.typeToFilter)
-                    .disabled(!prefs.switcherEnabled)
                 Toggle("Stay open after releasing the modifier", isOn: $prefs.stickySwitcher)
-                    .disabled(!prefs.switcherEnabled)
+            } header: {
+                Text("Behaviour")
             } footer: {
-                Text("\(modifierSymbol)` cycles only the frontmost app's windows — different scope, different keys, no mode to remember.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Text("\(symbol)` cycles only the frontmost app's windows. While the switcher is open: \(symbol)1–9 jumps to a window, \(symbol)W closes, \(symbol)M minimizes, \(symbol)H hides the app.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
-        .frame(width: 440)
+        .frame(width: 460)
+    }
+}
+
+struct AppearanceTab: View {
+    @Bindable var prefs: Preferences
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("Background") {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Slider(value: $prefs.panelOpacity, in: 0.3...1.0)
+                        Text(prefs.panelOpacity > 0.98 ? "Opaque"
+                             : String(format: "%.0f%% — more of what's behind shows through",
+                                      prefs.panelOpacity * 100))
+                            .font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+                LabeledContent("Corner radius") {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Slider(value: $prefs.cornerRadius, in: 0...28)
+                        Text(prefs.cornerRadius < 2 ? "Square"
+                             : String(format: "%.0f pt", prefs.cornerRadius))
+                            .font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+            } header: {
+                Text("Panels")
+            }
+
+            Section {
+                Picker("Highlight colour", selection: $prefs.accentSource) {
+                    Text("From each app's icon").tag("app")
+                    Text("System accent").tag("accent")
+                    Text("Custom").tag("custom")
+                }
+                if prefs.accentSource == "custom" {
+                    LabeledContent("Hue") {
+                        Slider(value: $prefs.customAccentHue, in: 0...1)
+                            .tint(Color(hue: prefs.customAccentHue,
+                                        saturation: 0.75, brightness: 0.9))
+                    }
+                }
+            } footer: {
+                Text("From each app's icon tints the selection to match what you're looking at — Chrome glows Chrome.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
+            Section {
+                Toggle("Animate panels", isOn: $prefs.animatePanel)
+                Toggle("Show menu bar icon", isOn: $prefs.showMenuBarIcon)
+            } footer: {
+                if !prefs.showMenuBarIcon {
+                    Text("With the icon hidden, open Docky again from Applications to reach Settings.")
+                        .font(.caption).foregroundStyle(.orange)
+                } else {
+                    Text("Animations follow the system's Reduce Motion setting regardless.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 460)
+    }
+}
+
+struct AppsTab: View {
+    @Bindable var prefs: Preferences
+    @State private var apps: [NSRunningApplication] = []
+
+    var body: some View {
+        Form {
+            Section {
+                if apps.isEmpty {
+                    Text("No running apps found").font(.caption).foregroundStyle(.secondary)
+                }
+                ForEach(apps, id: \.processIdentifier) { app in
+                    if let id = app.bundleIdentifier {
+                        HStack(spacing: 8) {
+                            if let icon = app.icon {
+                                Image(nsImage: icon).resizable().frame(width: 18, height: 18)
+                            }
+                            Text(app.localizedName ?? id)
+                            Spacer()
+                            Toggle("Blur", isOn: Binding(
+                                get: { prefs.blurredBundleIDs.contains(id) },
+                                set: { _ in prefs.toggleBlur(id) }))
+                                .toggleStyle(.checkbox)
+                            Toggle("Off", isOn: Binding(
+                                get: { prefs.excludedBundleIDs.contains(id) },
+                                set: { _ in prefs.toggleExcluded(id) }))
+                                .toggleStyle(.checkbox)
+                        }
+                    }
+                }
+            } header: {
+                HStack {
+                    Text("Per-app")
+                    Spacer()
+                    Text("Blur   Off").font(.caption2).foregroundStyle(.secondary)
+                }
+            } footer: {
+                Text("**Blur** keeps an app's thumbnails unreadable everywhere — good for password managers and banking, including in screenshots and screen shares. **Off** disables previews for that app entirely.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 460)
+        .onAppear {
+            apps = NSWorkspace.shared.runningApplications
+                .filter { $0.activationPolicy == .regular && $0.bundleIdentifier != nil }
+                .sorted { ($0.localizedName ?? "") < ($1.localizedName ?? "") }
+        }
     }
 }
 
@@ -116,25 +255,13 @@ struct GeneralTab: View {
                 Toggle("Haptic feedback", isOn: $prefs.hapticFeedback)
                     .disabled(!Feedback.shared.hapticsAvailable)
                 Toggle("Click sound", isOn: $prefs.soundFeedback)
-                Toggle("Animate previews", isOn: $prefs.animatePanel)
             } header: {
                 Text("Feel")
             } footer: {
                 Text(Feedback.shared.hapticsAvailable
-                     ? "Each step taps the trackpad — felt through a finger resting on it. Scrolling over a preview panel is where it shines; during keyboard switching, rest a fingertip on the pad (or enable the click sound instead)."
+                     ? "Taps the trackpad as you glide across Dock icons and preview cards — felt through the finger that's moving the pointer. During keyboard switching, rest a fingertip on the pad or use the click sound."
                      : "This Mac has no haptic trackpad, so haptics are unavailable.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Section {
-                BlurList(prefs: prefs)
-            } header: {
-                Text("Blur these apps")
-            } footer: {
-                Text("Blurred apps stay unreadable in previews, in the switcher, and in anything that screenshots them. Good for password managers and banking.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(.secondary)
             }
 
             Section {
@@ -145,9 +272,8 @@ struct GeneralTab: View {
             } header: {
                 Text("Permissions")
             } footer: {
-                Text("Accessibility reads which Dock icon you hover and lists windows. Screen Recording captures the thumbnails. Nothing leaves your Mac.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Text("Accessibility reads which Dock icon you hover and lists windows. Screen Recording captures thumbnails. Nothing leaves your Mac — there is no network code in this app.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
 
             Section {
@@ -156,15 +282,14 @@ struct GeneralTab: View {
 
             Section {
                 LabeledContent("Docky", value: version)
-                Button("Reset to defaults") { prefs.resetToDefaults() }
+                Button("Reset all settings") { prefs.resetToDefaults() }
             } footer: {
-                Text("Free and open source. Inspired by DockDoor.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Text("Free and open source, GPL-3. Inspired by DockDoor.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
-        .frame(width: 440)
+        .frame(width: 460)
         .onAppear {
             axGranted = AXIsProcessTrusted()
             screenGranted = CGPreflightScreenCaptureAccess()
@@ -179,9 +304,8 @@ struct GeneralTab: View {
                     .foregroundStyle(.green)
             } else {
                 Button("Open System Settings") {
-                    let url = URL(string:
-                        "x-apple.systempreferences:com.apple.preference.security?\(anchor)")!
-                    NSWorkspace.shared.open(url)
+                    NSWorkspace.shared.open(URL(string:
+                        "x-apple.systempreferences:com.apple.preference.security?\(anchor)")!)
                 }
             }
         }
@@ -190,39 +314,5 @@ struct GeneralTab: View {
     private var version: String {
         let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"
         return "Version \(v)"
-    }
-}
-
-
-/// Pick which running apps get their thumbnails blurred.
-private struct BlurList: View {
-    @Bindable var prefs: Preferences
-    @State private var candidates: [NSRunningApplication] = []
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if candidates.isEmpty {
-                Text("No running apps found").font(.caption).foregroundStyle(.secondary)
-            }
-            ForEach(candidates, id: \.processIdentifier) { app in
-                if let id = app.bundleIdentifier {
-                    Toggle(isOn: Binding(
-                        get: { prefs.blurredBundleIDs.contains(id) },
-                        set: { _ in prefs.toggleBlur(id) })) {
-                        HStack(spacing: 6) {
-                            if let icon = app.icon {
-                                Image(nsImage: icon).resizable().frame(width: 16, height: 16)
-                            }
-                            Text(app.localizedName ?? id)
-                        }
-                    }
-                }
-            }
-        }
-        .onAppear {
-            candidates = NSWorkspace.shared.runningApplications
-                .filter { $0.activationPolicy == .regular && $0.bundleIdentifier != nil }
-                .sorted { ($0.localizedName ?? "") < ($1.localizedName ?? "") }
-        }
     }
 }

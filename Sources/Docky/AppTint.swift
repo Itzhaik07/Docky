@@ -13,11 +13,19 @@ enum AppTint {
     private static var cache: [pid_t: Color] = [:]
 
     static func color(for app: NSRunningApplication) -> Color {
-        let pid = app.processIdentifier
-        if let cached = cache[pid] { return cached }
-        let color = dominant(of: app.icon) ?? .accentColor
-        cache[pid] = color
-        return color
+        switch Preferences.shared.accentSource {
+        case "accent":
+            return .accentColor
+        case "custom":
+            return Color(hue: Preferences.shared.customAccentHue,
+                         saturation: 0.75, brightness: 0.9)
+        default:
+            let pid = app.processIdentifier
+            if let cached = cache[pid] { return cached }
+            let color = dominant(of: app.icon) ?? .accentColor
+            cache[pid] = color
+            return color
+        }
     }
 
     /// Average the icon at 1×1 — the cheapest possible dominant-colour

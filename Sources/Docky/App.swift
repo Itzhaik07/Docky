@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var permissionTimer: Timer?
     private var hoverGeneration = 0
     private var lastHoverPID: pid_t = 0
+    private var hoverDelayWork: DispatchWorkItem?
     private var settingsWindow: NSWindow?
     private let welcome = WelcomeWindow()
     private let prefs = Preferences.shared
@@ -67,6 +68,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
+    }
+
+    /// Relaunching while the menu bar icon is hidden opens Settings — without
+    /// this, hiding the icon would make the app unreachable.
+    func applicationShouldHandleReopen(_ sender: NSApplication,
+                                       hasVisibleWindows flag: Bool) -> Bool {
+        openSettings()
+        return true
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -131,6 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         Feedback.shared.hapticsEnabled = prefs.hapticFeedback
         Feedback.shared.soundEnabled = prefs.soundFeedback
+        makeStatusItem()
         if prefs.switcherEnabled {
             switcherTap.start()
         } else {
@@ -162,6 +172,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = prefs.typeToFilter
             _ = prefs.hapticFeedback
             _ = prefs.soundFeedback
+            _ = prefs.showMenuBarIcon
         } onChange: { [weak self] in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -192,6 +203,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             add(PreviewsTab(prefs: prefs), title: "Previews", symbol: "dock.rectangle")
             add(SwitcherTab(prefs: prefs), title: "Switcher", symbol: "arrow.left.arrow.right")
+            add(AppearanceTab(prefs: prefs), title: "Appearance", symbol: "paintbrush")
+            add(AppsTab(prefs: prefs), title: "Apps", symbol: "square.grid.2x2")
             add(GeneralTab(prefs: prefs), title: "General", symbol: "gearshape")
 
             let window = NSWindow(contentViewController: tabs)
@@ -214,6 +227,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func hoverChanged(_ item: DockWatcher.HoveredItem?) {
         hideWorkItem?.cancel()
         hideWorkItem = nil
+        hoverDelayWork?.cancel()
+        hoverDelayWork = nil
 
         // Folder or Trash item → contents preview instead of windows.
         if let item, item.runningApp == nil, let folderURL = item.folderURL {
@@ -245,12 +260,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Dock hover, which reconciled the Dock keeper needlessly.
         if folderPanel.isVisible { folderPanel.hide() }
 
+        // Apps the user excluded get nothing at all.
+        guard !prefs.isExcluded(app) else {
+            lastHoverPID = 0
+            hoverGeneration += 1
+            previewPanel.hide()
+            return
+        }
+
         // A detent as the hover crosses onto a new app's icon — the finger
         // is on the trackpad (it's moving the pointer), so this is always felt.
         if app.processIdentifier != lastHoverPID {
             lastHoverPID = app.processIdentifier
             Feedback.shared.glide()
         }
+
+        // Wait for the pointer to settle before showing anything. Without
+        // this, sweeping across the Dock on the way somewhere else flashes a
+        // panel per icon. A panel already up for another app updates
+        // immediately, since the user is clearly browsing.
+        let delay = previewPanel.isVisible ? 0 : prefs.hoverDelay
+        guard delay > 0 else {
+            beginHover(item, app: app)
+            return
+        }
+        let work = DispatchWorkItem { [weak self] in
+            self?.beginHover(item, app: app)
+        }
+        hoverDelayWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func beginHover(_ item: DockWatcher.HoveredItem, app: NSRunningApplication) {
 
         // Read-then-refresh: show whatever the store has instantly (stale
         // thumbnails beat a hitch), then reconcile against reality async.
@@ -260,7 +301,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let generation = hoverGeneration
         let pid = app.processIdentifier
         Task { @MainActor [previewPanel] in
-            let cached = await WindowStore.shared.cached(for: pid)
+            let cached = await WindowStore.shared.presentable(
+                for: pid, sort: self.prefs.windowSort,
+                includeMinimized: self.prefs.includeMinimized,
+                recency: Recency.shared.windowIDs)
             guard generation == self.hoverGeneration else { return }
             if !cached.isEmpty {
                 previewPanel.show(app: app, windows: cached, nearIconFrame: item.iconFrame, dockFrame: item.dockFrame)
@@ -269,7 +313,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // the previous app's panel up — clicks would act on it.
                 previewPanel.hide()
             }
-            let fresh = await WindowStore.shared.refresh(pid: pid)
+            _ = await WindowStore.shared.refresh(pid: pid)
+            let fresh = await WindowStore.shared.presentable(
+                for: pid, sort: self.prefs.windowSort,
+                includeMinimized: self.prefs.includeMinimized,
+                recency: Recency.shared.windowIDs)
             guard generation == self.hoverGeneration else { return }
             // Nothing to preview → no panel. An empty card on hover is noise.
             if fresh.isEmpty {
@@ -314,6 +362,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func makeStatusItem() {
+        guard prefs.showMenuBarIcon else {
+            if let existing = statusItem {
+                NSStatusBar.system.removeStatusItem(existing)
+                statusItem = nil
+            }
+            return
+        }
+        guard statusItem == nil else { return }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.image = Self.statusGlyph()
         item.button?.toolTip = "Docky"

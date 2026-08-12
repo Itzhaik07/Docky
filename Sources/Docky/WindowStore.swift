@@ -79,6 +79,25 @@ actor WindowStore {
         byApp[pid] ?? []
     }
 
+    /// Cached windows with the user's sort order and minimized preference
+    /// applied. Callers that display windows should use this; the raw
+    /// `cached` stays available for bookkeeping.
+    func presentable(for pid: pid_t, sort: String, includeMinimized: Bool,
+                     recency: [CGWindowID]) -> [WindowSnapshot] {
+        var windows = byApp[pid] ?? []
+        if !includeMinimized { windows.removeAll(where: \.isMinimized) }
+        switch sort {
+        case "title":
+            windows.sort { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        case "app":
+            break   // the order the accessibility API reported
+        default:
+            let rank = { (id: CGWindowID) in recency.firstIndex(of: id) ?? Int.max }
+            windows.sort { rank($0.id) < rank($1.id) }
+        }
+        return windows
+    }
+
     /// Re-enumerate an app's windows and refresh thumbnails.
     ///
     /// Coalesced by *joining*, not skipping: a second caller awaits the
