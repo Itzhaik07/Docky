@@ -34,8 +34,8 @@ final class WelcomeWindow {
                     NSWorkspace.shared.open(URL(string:
                         "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
                 },
-                onDone: { [weak self] in
-                    Preferences.shared.hasSeenWelcome = true
+                onDone: { [weak self] dontShowAgain in
+                    Preferences.shared.hasSeenWelcome = dontShowAgain
                     self?.close()
                 })
 
@@ -46,7 +46,7 @@ final class WelcomeWindow {
             window.titlebarAppearsTransparent = true
             window.isMovableByWindowBackground = true
             window.isReleasedWhenClosed = false
-            window.setContentSize(NSSize(width: 460, height: 560))
+            window.setContentSize(NSSize(width: 440, height: 430))
             window.center()
             self.window = window
         }
@@ -81,10 +81,14 @@ final class WelcomeWindow {
 struct WelcomeView: View {
     let onOpenAccessibility: () -> Void
     let onOpenScreenRecording: () -> Void
-    let onDone: () -> Void
+    let onDone: (Bool) -> Void
 
     /// Bumped by the poll timer to force a re-read of permission state.
     var refreshToken = UUID()
+
+    /// Defaults to on once both permissions are granted: at that point there
+    /// is nothing left for this window to tell you.
+    @State private var dontShowAgain = true
 
     private var accessibility: Bool { AXIsProcessTrusted() }
     private var screenRecording: Bool { CGPreflightScreenCaptureAccess() }
@@ -119,6 +123,10 @@ struct WelcomeView: View {
             Divider()
             footer
         }
+        // Pin the size. Without this the greedy Spacer gives the hosting
+        // controller an unbounded ideal height and the window grows to fill
+        // the screen, beating whatever setContentSize asked for.
+        .frame(width: 440, height: 430)
     }
 
     private var header: some View {
@@ -143,20 +151,27 @@ struct WelcomeView: View {
     }
 
     private var footer: some View {
-        HStack {
-            if ready {
-                Label("All set", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
-                    .font(.callout)
-            } else {
-                Text("Grant both to get started")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+        HStack(alignment: .center) {
+            VStack(alignment: .leading, spacing: 4) {
+                if ready {
+                    Label("All set", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                        .font(.callout)
+                } else {
+                    Text("Grant both to get started")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                Toggle("Don't show this again", isOn: $dontShowAgain)
+                    .toggleStyle(.checkbox)
+                    .font(.caption)
             }
             Spacer()
-            Button(ready ? "Start using Docky" : "Continue anyway", action: onDone)
-                .keyboardShortcut(.defaultAction)
-                .buttonStyle(.borderedProminent)
+            Button(ready ? "Start using Docky" : "Continue anyway") {
+                onDone(dontShowAgain)
+            }
+            .keyboardShortcut(.defaultAction)
+            .buttonStyle(.borderedProminent)
         }
         .padding(16)
     }

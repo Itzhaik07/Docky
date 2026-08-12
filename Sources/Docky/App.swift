@@ -40,6 +40,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // the walkthrough on first run, and again whenever a permission is
         // missing — a revoked permission looks identical to a broken app.
         let ready = AXIsProcessTrusted() && CGPreflightScreenCaptureAccess()
+        // Show it only when there's something to say: a genuine first run, or
+        // a permission actually missing. Once it has been dismissed with
+        // everything granted, it never reappears on its own — it stays
+        // reachable from the menu.
         if !prefs.hasSeenWelcome || !ready {
             // Fire the system Accessibility prompt too; if it's already been
             // answered macOS stays silent and the walkthrough carries it.
