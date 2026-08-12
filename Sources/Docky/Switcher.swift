@@ -174,11 +174,15 @@ final class Switcher {
     /// than whichever one the accessibility API happened to list first.
     private func collectEntries(for apps: [NSRunningApplication]) async -> [Entry] {
         var collected: [Entry] = []
+        let sort = Preferences.shared.windowSort
+        let includeMinimized = Preferences.shared.includeMinimized
+        let recency = Recency.shared.windowIDs
         for app in apps {
-            let cached = await WindowStore.shared.cached(for: app.processIdentifier)
-            let ordered = cached.sorted {
-                Recency.shared.rank(of: $0.id) < Recency.shared.rank(of: $1.id)
-            }
+            // The display path, so sort order and the minimized preference
+            // mean the same thing in the switcher as in the hover panel.
+            let ordered = await WindowStore.shared.presentable(
+                for: app.processIdentifier, sort: sort,
+                includeMinimized: includeMinimized, recency: recency)
             for snapshot in ordered {
                 collected.append(Entry(snapshot: snapshot, app: app))
             }

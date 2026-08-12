@@ -73,6 +73,20 @@ final class DockBadges {
             counts[id] = WindowCountCache.shared.count(for: app.processIdentifier)
         }
 
+        // Seed counts for apps nothing has enumerated yet. Without this the
+        // feature is dead on arrival: WindowCountCache is only written by a
+        // refresh, which only happens on hover, switcher use, or a window
+        // event — so enabling badges with apps already open showed nothing.
+        // Driven from the poll rather than once at start, so it also covers
+        // apps launched later whose windows predate their observer.
+        let unseeded = NSWorkspace.shared.runningApplications.filter {
+            $0.activationPolicy == .regular && !$0.isTerminated
+                && !WindowCountCache.shared.has($0.processIdentifier)
+        }.prefix(4).map(\.processIdentifier)
+        if !unseeded.isEmpty {
+            Task { for pid in unseeded { await WindowStore.shared.refreshCount(pid: pid) } }
+        }
+
         var found: [Badge] = []
         let primaryTop = NSScreen.screens.first?.frame.maxY ?? 0
         for item in items {
@@ -106,6 +120,13 @@ final class DockBadges {
                 count: count))
         }
 
+        // An auto-hidden Dock reports its items fully off-screen. Painting
+        // those coordinates strands badges over the user's content until the
+        // next tick, so drop anything not actually on a screen.
+        found.removeAll { badge in
+            !NSScreen.screens.contains { $0.frame.intersects(badge.frame) }
+        }
+
         guard found.count != badges.count
             || zip(found, badges).contains(where: { $0.frame != $1.frame || $0.count != $1.count })
         else { return }   // nothing changed; don't repaint
@@ -134,7 +155,9 @@ final class DockBadges {
             window.hasShadow = false
             window.ignoresMouseEvents = true   // never intercept a Dock click
             window.level = .statusBar
-            window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+            // NOT .canJoinAllSpaces: badges must not float over a
+            // full-screen app, where the Dock itself is not shown.
+            window.collectionBehavior = [.stationary, .ignoresCycle]
             overlay = window
         }
 
@@ -213,9 +236,25 @@ private final class BadgeCanvas: NSView {
 @MainActor
 final class WindowCountCache {
     static let shared = WindowCountCache()
-    private var counts: [pid_t: Int] = [:]
+    private var total: [pid_t: Int] = [:]
+    private var visible: [pid_t: Int] = [:]
 
-    func set(_ count: Int, for pid: pid_t) { counts[pid] = count }
-    func count(for pid: pid_t) -> Int { counts[pid] ?? 0 }
-    func forget(_ pid: pid_t) { counts.removeValue(forKey: pid) }
+    func set(_ count: Int, visible visibleCount: Int, for pid: pid_t) {
+        total[pid] = count
+        visible[pid] = visibleCount
+    }
+
+    /// Honours the same includeMinimized preference the panels use, so a
+    /// badge never disagrees with the panel it annotates.
+    func count(for pid: pid_t) -> Int {
+        Preferences.shared.includeMinimized ? (total[pid] ?? 0) : (visible[pid] ?? 0)
+    }
+
+    /// Distinguishes a real zero from never-seeded.
+    func has(_ pid: pid_t) -> Bool { total[pid] != nil }
+
+    func forget(_ pid: pid_t) {
+        total.removeValue(forKey: pid)
+        visible.removeValue(forKey: pid)
+    }
 }

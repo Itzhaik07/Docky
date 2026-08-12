@@ -265,6 +265,14 @@ final class SwitcherTap: @unchecked Sendable {
                         send(.engageApp)
                         return nil
                     }
+                    // modifier+P: preview the frontmost app's windows with no
+                    // hovering. Does NOT set `engaged` — the preview panel is
+                    // not a switcher session, so the tap must not start
+                    // swallowing navigation keys afterwards.
+                    if previewHotkey, key == Self.pKey {
+                        send(.previewFront)
+                        return nil
+                    }
                 }
                 return Unmanaged.passUnretained(event)
             }
@@ -315,16 +323,21 @@ final class SwitcherTap: @unchecked Sendable {
                 break
             }
 
-            // W/M/H act on the selected window ONLY while the modifier is
+            // W/M/H and 1-9 act on the selection ONLY while the modifier is
             // still held. Without that condition a sticky session turns a
             // bare `w` typed into your editor into "close that window" —
-            // destructive keystrokes from writing prose.
+            // destructive keystrokes from writing prose. These must also come
+            // BEFORE type-to-filter, or the digits become filter text.
             if !filtering, flags.contains(modifier), !flags.contains(.maskCommand) {
                 switch key {
                 case Self.wKey: send(.closeWindow); return nil
                 case Self.mKey: send(.minimizeWindow); return nil
                 case Self.hKey: send(.hideApp); return nil
                 default: break
+                }
+                if let digit = Self.digit(from: plainChar, keyCode: key) {
+                    send(.pick(digit))
+                    return nil
                 }
             }
 

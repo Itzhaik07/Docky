@@ -20,6 +20,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let previewPanel = PreviewPanel()
     private let folderPanel = FolderPanel()
     private let dockBadges = DockBadges()
+    private let dockClicks = DockClicks()
+    /// The app under the pointer right now, for the click-to-hide gesture.
+    private var hoveredApp: NSRunningApplication?
     private let switcher = Switcher()
     private let switcherTap = SwitcherTap()
     private var statusItem: NSStatusItem?
@@ -55,6 +58,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 ["AXTrustedCheckOptionPrompt": true] as CFDictionary)
             welcome.show()
         }
+
+        // Preference observation must be armed regardless of Accessibility:
+        // it lived inside startWatching(), so before the grant NOTHING in
+        // Settings did anything — including the toggles that don't need
+        // Accessibility at all.
+        applyPreferences()
+        observePreferences()
 
         if AXIsProcessTrusted() {
             startWatching()
@@ -105,6 +115,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         folderPanel.onVisibilityChange = syncDock
         dockWatcher.start()
 
+        // Clicking the Dock icon of the already-frontmost app hides it.
+        // Listen-only: the click is never swallowed, so the Dock keeps
+        // behaving exactly as it does today and this rides on top.
+        dockClicks.onClick = { [weak self] _ in
+            MainActor.assumeIsolated { self?.dockIconClicked() }
+        }
+
         // Touch Recency so it seeds and starts observing before first use,
         // and begin tracking which window is focused (not just which app).
         Recency.shared.startTrackingFocusedWindow()
@@ -144,6 +161,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switcherTap.setSticky(prefs.stickySwitcher)
         switcherTap.setTypeToFilter(prefs.typeToFilter)
         switcherTap.setPreviewHotkeyEnabled(prefs.previewHotkeyEnabled)
+
+        if prefs.clickDockIconToHide {
+            dockClicks.start()
+        } else {
+            dockClicks.stop()
+        }
 
         if prefs.showDockBadges && prefs.previewsEnabled {
             dockBadges.start()
@@ -188,6 +211,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = prefs.showMenuBarIcon
             _ = prefs.showDockBadges
             _ = prefs.previewHotkeyEnabled
+            _ = prefs.clickDockIconToHide
         } onChange: { [weak self] in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -239,6 +263,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         welcome.show()
     }
 
+    /// A Dock icon was clicked. Only act when the pointer is over an icon
+    /// whose app is ALREADY frontmost — the one case where macOS itself does
+    /// nothing, so hiding cannot conflict with the click's normal effect.
+    private func dockIconClicked() {
+        guard prefs.clickDockIconToHide,
+              let app = hoveredApp,
+              !app.isTerminated,
+              app.isActive,
+              app.bundleIdentifier != Bundle.main.bundleIdentifier
+        else { return }
+        previewPanel.hide()
+        folderPanel.hide()
+        app.hide()
+        Feedback.shared.commit()
+    }
+
     /// The keyboard route to a preview panel: show the frontmost app's
     /// windows centred, with no hovering at all.
     private func previewFrontmostApp() {
@@ -279,6 +319,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         guard let item, let app = item.runningApp else {
+            hoveredApp = nil
             lastHoverPID = 0
             hoverGeneration += 1
             // Small grace period so the pointer can travel from icon to panel
@@ -296,6 +337,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Hiding unconditionally fired a visibility change on every single
         // Dock hover, which reconciled the Dock keeper needlessly.
         if folderPanel.isVisible { folderPanel.hide() }
+
+        hoveredApp = app
 
         // Apps the user excluded get nothing at all.
         guard !prefs.isExcluded(app) else {

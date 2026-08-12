@@ -16,6 +16,9 @@ struct PreviewsTab: View {
             Section {
                 Toggle("Show previews when hovering the Dock", isOn: $prefs.previewsEnabled)
             }
+            // NOTE: the .disabled() below must never wrap this toggle, or
+            // turning previews off disables the control that turns them
+            // back on. It is applied per-section, not to the whole Form.
 
             Section {
                 Picker("Layout", selection: $prefs.previewLayout) {
@@ -30,13 +33,14 @@ struct PreviewsTab: View {
                 }
                 Toggle("Include minimized windows", isOn: $prefs.includeMinimized)
                 Toggle("Show window titles", isOn: $prefs.showTitles)
-                Toggle("Number windows (press 1–9 to jump)", isOn: $prefs.showNumbers)
+                Toggle("Number windows", isOn: $prefs.showNumbers)
             } header: {
                 Text("Contents")
             } footer: {
-                Text("Match the Dock stacks previews vertically beside a side Dock and lays them in a row under a bottom one.")
+                Text("Match the Dock stacks previews vertically beside a side Dock and lays them in a row under a bottom one. Numbers match the switcher's ⌥1–9 shortcuts.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            .disabled(!prefs.previewsEnabled)
 
             Section {
                 slider("Thumbnail size", value: $prefs.thumbnailSize,
@@ -50,6 +54,7 @@ struct PreviewsTab: View {
             } header: {
                 Text("Timing")
             }
+            .disabled(!prefs.previewsEnabled)
 
             Section {
                 Toggle("Peek on hover", isOn: $prefs.peekEnabled)
@@ -61,12 +66,22 @@ struct PreviewsTab: View {
                 Text("Peek blooms a large, readable preview of the window you linger on.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            .disabled(!prefs.previewsEnabled)
 
             Section {
                 Toggle("Clicking a window also raises its app",
                        isOn: $prefs.clickRaisesApp)
             } footer: {
                 Text("Off: only that window comes forward. On: the app's other windows come with it. **Option-click** always opens a new window instead.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .disabled(!prefs.previewsEnabled)
+
+            Section {
+                Toggle("Clicking the active app's Dock icon hides it",
+                       isOn: $prefs.clickDockIconToHide)
+            } footer: {
+                Text("Only when that app is already frontmost — the one case where clicking its icon otherwise does nothing. The click itself is never intercepted.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 
@@ -76,10 +91,10 @@ struct PreviewsTab: View {
                 Text("Draws a small count on any Dock icon whose app has more than one window. This is the only feature that paints over another app's interface, so it's off by default.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            .disabled(!prefs.previewsEnabled)
         }
         .formStyle(.grouped)
         .frame(width: 460)
-        .disabled(!prefs.previewsEnabled)
     }
 
     @ViewBuilder

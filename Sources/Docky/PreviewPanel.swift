@@ -125,13 +125,26 @@ final class PreviewPanel {
         // A zero-size anchor at screen centre makes the normal placement code
         // fall through to "above the anchor", which centres the panel.
         let anchor = CGRect(x: screen.frame.midX, y: screen.frame.midY, width: 0, height: 0)
-        show(app: app, windows: windows, nearIconFrame: anchor, dockFrame: .zero)
+        show(app: app, windows: windows, nearIconFrame: anchor, dockFrame: .zero,
+             summonedByKeyboard: true)
     }
 
     func show(app: NSRunningApplication, windows: [WindowSnapshot],
-              nearIconFrame iconFrame: CGRect, dockFrame: CGRect = .zero) {
+              nearIconFrame iconFrame: CGRect, dockFrame: CGRect = .zero,
+              summonedByKeyboard: Bool = false) {
         let sameApp = shownPID == app.processIdentifier && (panel?.isVisible ?? false)
         if !sameApp { scrollSelection = -1 }
+        // A hover re-using the panel makes it hover-owned again: clear the
+        // keyboard-summoned exemption, or the pointer poll stays disabled and
+        // the panel never dismisses on its own again.
+        if !summonedByKeyboard {
+            keyboardInvoked = false
+            pointerHasEntered = false
+            if let monitor = outsideClickMonitor {
+                NSEvent.removeMonitor(monitor)
+                outsideClickMonitor = nil
+            }
+        }
         shownPID = app.processIdentifier
 
         let screen = NSScreen.screens.first { $0.frame.intersects(iconFrame) }
@@ -424,7 +437,12 @@ final class PreviewPanel {
     private func refreshSoon(app: NSRunningApplication, iconFrame: CGRect) {
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(250))
-            let windows = await WindowStore.shared.refresh(pid: app.processIdentifier)
+            _ = await WindowStore.shared.refresh(pid: app.processIdentifier)
+            let windows = await WindowStore.shared.presentable(
+                for: app.processIdentifier,
+                sort: Preferences.shared.windowSort,
+                includeMinimized: Preferences.shared.includeMinimized,
+                recency: Recency.shared.windowIDs)
             self.update(app: app, windows: windows, nearIconFrame: iconFrame)
         }
     }

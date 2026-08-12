@@ -88,6 +88,11 @@ public final class Preferences {
     /// app so its other windows come forward (true).
     public var clickRaisesApp: Bool = false { didSet { save("clickRaisesApp", clickRaisesApp) } }
 
+    /// Clicking the Dock icon of the app that's already frontmost hides it.
+    public var clickDockIconToHide: Bool = true {
+        didSet { save("clickDockIconToHide", clickDockIconToHide) }
+    }
+
     /// Draw a small window-count badge on each Dock icon.
     public var showDockBadges: Bool = false { didSet { save("showDockBadges", showDockBadges) } }
 
@@ -213,6 +218,7 @@ public final class Preferences {
         showMenuBarIcon = bool("showMenuBarIcon", true)
         excludedBundleIDs = defaults.stringArray(forKey: "excludedBundleIDs") ?? []
         showDockBadges = bool("showDockBadges", false)
+        clickDockIconToHide = bool("clickDockIconToHide", true)
         previewHotkeyEnabled = bool("previewHotkeyEnabled", true)
         appLayouts = (defaults.dictionary(forKey: "appLayouts") as? [String: String]) ?? [:]
         panelOpacity = number("panelOpacity", 1.0)
@@ -276,6 +282,7 @@ public final class Preferences {
         includeMinimized = true
         clickRaisesApp = false
         showDockBadges = false
+        clickDockIconToHide = true
         previewHotkeyEnabled = true
         appLayouts = [:]
         switcherEnabled = true
@@ -297,7 +304,8 @@ public final class Preferences {
                     "hoverDelay", "showTitles", "showNumbers", "showMenuBarIcon",
                     "excludedBundleIDs", "panelOpacity", "cornerRadius", "accentSource",
                     "customAccentHue", "windowSort", "includeMinimized",
-                    "clickRaisesApp", "showDockBadges", "previewHotkeyEnabled", "appLayouts"] {
+                    "clickRaisesApp", "showDockBadges", "previewHotkeyEnabled", "appLayouts",
+                    "clickDockIconToHide"] {
             defaults.removeObject(forKey: key)
         }
     }
