@@ -82,7 +82,9 @@ final class FolderPanel {
         }
 
         let content = FolderGrid(
-            title: title.isEmpty ? url.lastPathComponent : title,
+            title: title.isEmpty
+                ? FileManager.default.displayName(atPath: url.path)
+                : title,
             entries: entries,
             overflow: overflow,
             state: state,

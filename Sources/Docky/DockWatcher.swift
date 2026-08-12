@@ -212,15 +212,19 @@ final class DockWatcher {
 
         // Folders and the Trash get a contents preview instead of windows.
         //
-        // Identified by asking the filesystem, not by guessing subrole names:
-        // the Dock reports "AXApplicationDockItem" for apps and something
-        // undocumented for everything else, so anything non-app whose URL is
-        // a real directory (and isn't a bundle) is a folder we can preview.
-        // The Trash falls out of this naturally — its item's URL is ~/.Trash.
+        // The Trash is special-cased because its dock item reports **no URL
+        // at all** (verified by probing a live Dock) — the general
+        // "non-app item whose URL is a directory" test can never match it.
+        // Everything else is identified by asking the filesystem rather than
+        // trusting subrole names, since only some of them are real.
         var folderURL: URL?
-        if !isAppItem, let url = attr(kAXURLAttribute) as? URL,
-           url.pathExtension != "app",
-           (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
+        if subrole == "AXTrashDockItem" {
+            folderURL = FileManager.default
+                .urls(for: .trashDirectory, in: .userDomainMask).first
+                ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".Trash")
+        } else if !isAppItem, let url = attr(kAXURLAttribute) as? URL,
+                  url.pathExtension != "app",
+                  (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
             folderURL = url
         }
 
