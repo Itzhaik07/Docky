@@ -75,9 +75,6 @@ public final class Preferences {
     /// fixed colour name.
     public var accentSource: String = "app" { didSet { save("accentSource", accentSource) } }
 
-    /// Fixed accent when accentSource is "custom", as a hue 0…1.
-    public var customAccentHue: Double = 0.58 { didSet { save("customAccentHue", customAccentHue) } }
-
     /// "recency", "app" (the order the app reports), or "title".
     public var windowSort: String = "recency" { didSet { save("windowSort", windowSort) } }
 
@@ -87,14 +84,6 @@ public final class Preferences {
     /// Clicking a card focuses the window (false) or also raises the whole
     /// app so its other windows come forward (true).
     public var clickRaisesApp: Bool = false { didSet { save("clickRaisesApp", clickRaisesApp) } }
-
-    /// Clicking the Dock icon of the app that's already frontmost hides it.
-    public var clickDockIconToHide: Bool = false {
-        didSet { save("clickDockIconToHide", clickDockIconToHide) }
-    }
-
-    /// Draw a small window-count badge on each Dock icon.
-    public var showDockBadges: Bool = false { didSet { save("showDockBadges", showDockBadges) } }
 
     /// Modifier+P shows the frontmost app's windows without hovering.
     public var previewHotkeyEnabled: Bool = true { didSet { save("previewHotkeyEnabled", previewHotkeyEnabled) } }
@@ -150,9 +139,6 @@ public final class Preferences {
     /// A click sound on each switcher step. Off by default; not everyone
     /// wants their window switcher to be audible.
     public var soundFeedback: Bool = false { didSet { save("soundFeedback", soundFeedback) } }
-
-    /// Releasing the modifier leaves the switcher up as a palette.
-    public var stickySwitcher: Bool = false { didSet { save("stickySwitcher", stickySwitcher) } }
 
     /// Typing while the switcher is open filters the list.
     public var typeToFilter: Bool = true { didSet { save("typeToFilter", typeToFilter) } }
@@ -217,14 +203,11 @@ public final class Preferences {
         showNumbers = bool("showNumbers", true)
         showMenuBarIcon = bool("showMenuBarIcon", true)
         excludedBundleIDs = defaults.stringArray(forKey: "excludedBundleIDs") ?? []
-        showDockBadges = bool("showDockBadges", false)
-        clickDockIconToHide = bool("clickDockIconToHide", false)
         previewHotkeyEnabled = bool("previewHotkeyEnabled", true)
         appLayouts = (defaults.dictionary(forKey: "appLayouts") as? [String: String]) ?? [:]
         panelOpacity = number("panelOpacity", 1.0)
         cornerRadius = number("cornerRadius", 14)
         accentSource = defaults.string(forKey: "accentSource") ?? "app"
-        customAccentHue = number("customAccentHue", 0.58)
         windowSort = defaults.string(forKey: "windowSort") ?? "recency"
         includeMinimized = bool("includeMinimized", true)
         clickRaisesApp = bool("clickRaisesApp", false)
@@ -234,7 +217,6 @@ public final class Preferences {
         switcherEnabled = bool("switcherEnabled", true)
         switcherModifier = defaults.string(forKey: "switcherModifier") ?? "option"
         appCycleEnabled = bool("appCycleEnabled", true)
-        stickySwitcher = bool("stickySwitcher", false)
         typeToFilter = bool("typeToFilter", true)
 
         hapticFeedback = bool("hapticFeedback", true)
@@ -252,7 +234,7 @@ public final class Preferences {
         if hoverDelay < 0 || hoverDelay > 1.0 { hoverDelay = 0.18 }
         if panelOpacity < 0.3 || panelOpacity > 1.0 { panelOpacity = 1.0 }
         if cornerRadius < 0 || cornerRadius > 32 { cornerRadius = 14 }
-        if !["app", "accent", "custom"].contains(accentSource) { accentSource = "app" }
+        if !["app", "accent"].contains(accentSource) { accentSource = "app" }
         if !["recency", "app", "title"].contains(windowSort) { windowSort = "recency" }
         if !["option", "control"].contains(switcherModifier) { switcherModifier = "option" }
         if !["auto", "horizontal", "vertical"].contains(previewLayout) { previewLayout = "auto" }
@@ -277,12 +259,9 @@ public final class Preferences {
         panelOpacity = 1.0
         cornerRadius = 14
         accentSource = "app"
-        customAccentHue = 0.58
         windowSort = "recency"
         includeMinimized = true
         clickRaisesApp = false
-        showDockBadges = false
-        clickDockIconToHide = false
         previewHotkeyEnabled = true
         appLayouts = [:]
         switcherEnabled = true
@@ -290,7 +269,6 @@ public final class Preferences {
         appCycleEnabled = true
         hapticFeedback = true
         soundFeedback = false
-        stickySwitcher = false
         typeToFilter = true
         animatePanel = true
         peekEnabled = true
@@ -299,13 +277,13 @@ public final class Preferences {
         loading = false
         for key in ["previewsEnabled", "thumbnailSize", "hideDelay",
                     "switcherEnabled", "switcherModifier", "appCycleEnabled", "previewLayout",
-                    "hapticFeedback", "soundFeedback", "stickySwitcher", "typeToFilter",
+                    "hapticFeedback", "soundFeedback", "typeToFilter",
                     "animatePanel", "blurredBundleIDs", "peekEnabled", "peekDelay",
                     "hoverDelay", "showTitles", "showNumbers", "showMenuBarIcon",
                     "excludedBundleIDs", "panelOpacity", "cornerRadius", "accentSource",
-                    "customAccentHue", "windowSort", "includeMinimized",
-                    "clickRaisesApp", "showDockBadges", "previewHotkeyEnabled", "appLayouts",
-                    "clickDockIconToHide"] {
+                    "windowSort", "includeMinimized",
+                    "clickRaisesApp", "previewHotkeyEnabled", "appLayouts",
+                    ] {
             defaults.removeObject(forKey: key)
         }
     }

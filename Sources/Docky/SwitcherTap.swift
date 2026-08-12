@@ -19,7 +19,7 @@ final class SwitcherTap: @unchecked Sendable {
         case engageApp       // modifier+` pressed while idle: current app only
         case next            // Tab / Right while engaged
         case previous        // Shift+Tab / Left while engaged
-        case commit          // modifier released (or Return in sticky mode)
+        case commit          // modifier released, or Return while filtering
         case cancel          // Escape while engaged
         case closeWindow     // W while engaged
         case minimizeWindow  // M while engaged
@@ -46,7 +46,6 @@ final class SwitcherTap: @unchecked Sendable {
     private let configLock = NSLock()
     private var _modifier: CGEventFlags = .maskAlternate
     private var _appCycleEnabled = true
-    private var _sticky = false
     private var _typeToFilter = true
     private var _previewHotkey = true
     private var _previewPanelUp = false
@@ -61,14 +60,6 @@ final class SwitcherTap: @unchecked Sendable {
     func setAppCycleEnabled(_ enabled: Bool) {
         configLock.lock()
         _appCycleEnabled = enabled
-        configLock.unlock()
-    }
-
-    /// Sticky: releasing the modifier leaves the switcher up instead of
-    /// committing, so it becomes a palette you can mouse around in.
-    func setSticky(_ sticky: Bool) {
-        configLock.lock()
-        _sticky = sticky
         configLock.unlock()
     }
 
@@ -93,11 +84,11 @@ final class SwitcherTap: @unchecked Sendable {
         configLock.unlock()
     }
 
-    private var config: (modifier: CGEventFlags, appCycle: Bool, sticky: Bool,
+    private var config: (modifier: CGEventFlags, appCycle: Bool,
                          typing: Bool, previewHotkey: Bool, panelUp: Bool) {
         configLock.lock()
         defer { configLock.unlock() }
-        return (_modifier, _appCycleEnabled, _sticky, _typeToFilter,
+        return (_modifier, _appCycleEnabled, _typeToFilter,
                 _previewHotkey, _previewPanelUp)
     }
 
@@ -248,7 +239,7 @@ final class SwitcherTap: @unchecked Sendable {
         }
 
         let flags = event.flags
-        let (modifier, appCycle, sticky, typing, previewHotkey, panelUp) = config
+        let (modifier, appCycle, typing, previewHotkey, panelUp) = config
 
         if type == .keyDown {
             let key = event.getIntegerValueField(.keyboardEventKeycode)
@@ -298,7 +289,7 @@ final class SwitcherTap: @unchecked Sendable {
             // held, we missed the release (sleep mid-gesture, tap disabled at
             // the wrong moment). Sticky mode and active filtering legitimately
             // outlive the modifier, so they're exempt.
-            if !flags.contains(modifier), !sticky, !filtering,
+            if !flags.contains(modifier), !filtering,
                key != Self.escapeKey, key != Self.returnKey {
                 engaged = false
                 send(.cancel)
@@ -372,8 +363,9 @@ final class SwitcherTap: @unchecked Sendable {
         }
 
         if type == .flagsChanged, engaged, !flags.contains(modifier) {
-            if sticky || filtering {
-                // Stay up; the user drives with keys or the mouse now.
+            if filtering {
+                // An active filter legitimately outlives the modifier — the
+                // user is still typing. Everything else commits on release.
                 return Unmanaged.passUnretained(event)
             }
             // Modifier released → commit.

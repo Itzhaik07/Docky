@@ -40,11 +40,10 @@ final class Switcher {
     /// tap's thread-local engaged flag.
     var tap: SwitcherTap?
 
-    /// Watches for a click anywhere outside our panel while the switcher is
-    /// up without a modifier held (sticky mode, or an active filter). Without
-    /// it, such a session had exactly two exits — Escape and Return — and a
-    /// user who clicked away was left with a panel on screen and a tap
-    /// swallowing their keyboard.
+    /// Watches for a click outside the panel while a filtering session is up
+    /// without the modifier held. Without it such a session had exactly two
+    /// exits — Escape and Return — and a user who clicked away was left with
+    /// a panel on screen and a tap swallowing their keyboard.
     private var outsideClickMonitor: Any?
 
     private func installOutsideClickMonitor() {
@@ -342,10 +341,8 @@ final class Switcher {
         // A late command (a filter character racing a close) must not
         // resurrect an orphan panel that nothing can dismiss.
         guard engaged else { return }
-        // A modifier-free session (sticky, or filtering) needs mouse exits.
-        if Preferences.shared.stickySwitcher || !filter.isEmpty {
-            installOutsideClickMonitor()
-        }
+        // A filtering session outlives the modifier, so it needs a mouse exit.
+        if !filter.isEmpty { installOutsideClickMonitor() }
 
         let content = SwitcherStrip(
             filter: filter,

@@ -98,22 +98,6 @@ actor WindowStore {
         return windows
     }
 
-    /// Counts only, for the badge overlay: enumerate, publish the count,
-    /// capture nothing.
-    ///
-    /// Deliberately does NOT populate `byApp` — that would hand the hover
-    /// fast path snapshots with no thumbnails behind them, since only
-    /// `performRefresh` fills the image cache.
-    func refreshCount(pid: pid_t) async {
-        guard !tombstones.contains(pid) else { return }
-        let snapshots = await Self.enumerate(pid: pid)
-        guard !tombstones.contains(pid) else { return }
-        let visible = snapshots.filter { !$0.isMinimized }.count
-        await MainActor.run {
-            WindowCountCache.shared.set(snapshots.count, visible: visible, for: pid)
-        }
-    }
-
     /// Re-enumerate an app's windows and refresh thumbnails.
     ///
     /// Coalesced by *joining*, not skipping: a second caller awaits the
@@ -155,13 +139,6 @@ actor WindowStore {
             }
         }
 
-        // Keep the badge overlay's counts current without it enumerating
-        // anything itself.
-        let count = snapshots.count
-        let visible = snapshots.filter { !$0.isMinimized }.count
-        await MainActor.run {
-            WindowCountCache.shared.set(count, visible: visible, for: pid)
-        }
 
         // Capture thumbnails, one IPC round trip per window, storing into
         // the main-actor cache as each completes.
@@ -183,7 +160,6 @@ actor WindowStore {
         let ids = (byApp.removeValue(forKey: pid) ?? []).map(\.id)
         await MainActor.run {
             for id in ids { HandleTable.shared.forget(id) }
-            WindowCountCache.shared.forget(pid)
         }
     }
 

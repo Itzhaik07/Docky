@@ -16,9 +16,6 @@ enum AppTint {
         switch Preferences.shared.accentSource {
         case "accent":
             return .accentColor
-        case "custom":
-            return Color(hue: Preferences.shared.customAccentHue,
-                         saturation: 0.75, brightness: 0.9)
         default:
             let pid = app.processIdentifier
             if let cached = cache[pid] { return cached }

@@ -77,21 +77,7 @@ struct PreviewsTab: View {
             }
             .disabled(!prefs.previewsEnabled)
 
-            Section {
-                Toggle("Clicking the active app's Dock icon hides it",
-                       isOn: $prefs.clickDockIconToHide)
-            } footer: {
-                Text("Only when that app was already frontmost and has a visible window — the one case where clicking its icon otherwise does nothing. The click itself is never intercepted. Off by default: this gesture has to infer intent from the Dock's own timing, and can misfire.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
 
-            Section {
-                Toggle("Window count badges on Dock icons", isOn: $prefs.showDockBadges)
-            } footer: {
-                Text("Draws a small count on any Dock icon whose app has more than one window. This is the only feature that paints over another app's interface, so it's off by default.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            .disabled(!prefs.previewsEnabled)
         }
         .formStyle(.grouped)
         .frame(width: 460)
@@ -140,7 +126,6 @@ struct SwitcherTab: View {
             Section {
                 Toggle("Switch within the current app", isOn: $prefs.appCycleEnabled)
                 Toggle("Type to filter", isOn: $prefs.typeToFilter)
-                Toggle("Stay open after releasing the modifier", isOn: $prefs.stickySwitcher)
                 Toggle("\(symbol)P previews the frontmost app", isOn: $prefs.previewHotkeyEnabled)
             } header: {
                 Text("Behaviour")
@@ -185,14 +170,6 @@ struct AppearanceTab: View {
                 Picker("Highlight colour", selection: $prefs.accentSource) {
                     Text("From each app's icon").tag("app")
                     Text("System accent").tag("accent")
-                    Text("Custom").tag("custom")
-                }
-                if prefs.accentSource == "custom" {
-                    LabeledContent("Hue") {
-                        Slider(value: $prefs.customAccentHue, in: 0...1)
-                            .tint(Color(hue: prefs.customAccentHue,
-                                        saturation: 0.75, brightness: 0.9))
-                    }
                 }
             } footer: {
                 Text("From each app's icon tints the selection to match what you're looking at — Chrome glows Chrome.")

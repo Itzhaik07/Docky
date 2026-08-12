@@ -19,11 +19,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let dockWatcher = DockWatcher()
     private let previewPanel = PreviewPanel()
     private let folderPanel = FolderPanel()
-    private let dockBadges = DockBadges()
-    private let dockClicks = DockClicks()
-    /// Pid captured at mouse-down for the click-to-hide gesture, acted on at
-    /// mouse-up. Nil whenever the click isn't a candidate.
-    private var hideCandidate: pid_t?
     private let switcher = Switcher()
     private let switcherTap = SwitcherTap()
     private var statusItem: NSStatusItem?
@@ -119,12 +114,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         folderPanel.onVisibilityChange = syncDock
         dockWatcher.start()
 
-        // Clicking the Dock icon of the already-frontmost app hides it.
-        // Listen-only: the click is never swallowed, so the Dock keeps
-        // behaving exactly as it does today and this rides on top.
-        dockClicks.onClick = { [weak self] edge, location in
-            MainActor.assumeIsolated { self?.dockClick(edge, at: location) }
-        }
 
         // Touch Recency so it seeds and starts observing before first use,
         // and begin tracking which window is focused (not just which app).
@@ -168,21 +157,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         switcherTap.setModifier(prefs.switcherModifier)
         switcherTap.setAppCycleEnabled(prefs.appCycleEnabled)
-        switcherTap.setSticky(prefs.stickySwitcher)
         switcherTap.setTypeToFilter(prefs.typeToFilter)
         switcherTap.setPreviewHotkeyEnabled(prefs.previewHotkeyEnabled)
 
-        if prefs.clickDockIconToHide {
-            dockClicks.start()
-        } else {
-            dockClicks.stop()
-        }
 
-        if prefs.showDockBadges && prefs.previewsEnabled {
-            dockBadges.start()
-        } else {
-            dockBadges.stop()
-        }
 
         Feedback.shared.hapticsEnabled = prefs.hapticFeedback
         Feedback.shared.soundEnabled = prefs.soundFeedback
@@ -214,14 +192,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = prefs.switcherModifier
             _ = prefs.appCycleEnabled
             _ = prefs.launchAtLogin
-            _ = prefs.stickySwitcher
             _ = prefs.typeToFilter
             _ = prefs.hapticFeedback
             _ = prefs.soundFeedback
             _ = prefs.showMenuBarIcon
-            _ = prefs.showDockBadges
             _ = prefs.previewHotkeyEnabled
-            _ = prefs.clickDockIconToHide
         } onChange: { [weak self] in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -276,77 +251,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// A Dock icon was clicked. Only act when the pointer is over an icon
     /// whose app is ALREADY frontmost — the one case where macOS itself does
     /// nothing, so hiding cannot conflict with the click's normal effect.
-    private func dockClick(_ edge: DockClicks.Edge, at location: CGPoint) {
-        guard prefs.clickDockIconToHide else { return }
-
-        switch edge {
-        case .down:
-            // Decide at mouse-DOWN, while the pre-click frontmost app is
-            // still frontmost — by mouse-up macOS may already have activated
-            // something. Compare pids rather than reading isActive, which is
-            // a cached property and lags.
-            hideCandidate = nil
-            guard let item = dockWatcher.currentHoveredItem(),
-                  let app = item.runningApp,
-                  !app.isTerminated,
-                  app.bundleIdentifier != Bundle.main.bundleIdentifier,
-                  // A hidden app's icon click is a SHOW, not a hide. macOS
-                  // activates it as part of that click, so by the time we
-                  // look it is already frontmost — without this the gesture
-                  // hid the very window the user just asked to see, which is
-                  // why showing an app took two clicks.
-                  !app.isHidden,
-                  // What was frontmost BEFORE this click. macOS activates on
-                  // mouse-down, so reading frontmostApplication here would
-                  // report the app you are switching TO as already frontmost
-                  // and promptly hide it — the two-clicks-to-show bug.
-                  Recency.shared.frontmostPID(before: 0.4) == app.processIdentifier,
-                  // It must also have something visible to hide. With every
-                  // window minimized, the click is a restore.
-                  hasVisibleWindow(app),
-                  // The pointer must genuinely be on that icon, not merely
-                  // hovering the Dock somewhere near it.
-                  item.iconFrame.insetBy(dx: -4, dy: -4).contains(
-                      CGPoint(x: location.x,
-                              y: (NSScreen.screens.first?.frame.maxY ?? 0) - location.y))
-            else { return }
-            hideCandidate = app.processIdentifier
-
-        case .up:
-            guard let pid = hideCandidate else { return }
-            hideCandidate = nil
-            guard let app = NSRunningApplication(processIdentifier: pid),
-                  !app.isTerminated else { return }
-            // Let macOS finish its own click handling first. Hiding at
-            // mouse-down (the first version) was promptly undone by the
-            // activation that follows on mouse-up — which is exactly why it
-            // "barely worked".
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
-                // Re-check on the way out: anything that hid or un-hid the
-                // app in the meantime means this click was not a hide.
-                guard let self, !app.isTerminated, !app.isHidden else { return }
-                self.previewPanel.hide()
-                self.folderPanel.hide()
-                DockKeeper.shared.restoreBeforeActivating()
-                app.hide()
-                Feedback.shared.commit()
-            }
-        }
-    }
-
-    /// Whether the app has at least one window that isn't minimized, using
-    /// the counts the store already maintains — no enumeration on the click
-    /// path.
-    private func hasVisibleWindow(_ app: NSRunningApplication) -> Bool {
-        let pid = app.processIdentifier
-        // Lenient by design: only block when we AFFIRMATIVELY know there is
-        // nothing on screen. The count is populated by hovering or the badge
-        // poll, so with previews disabled it may never have been seeded —
-        // and an unseeded app must not silently disable the gesture.
-        guard WindowCountCache.shared.has(pid) else { return true }
-        return WindowCountCache.shared.visibleCount(for: pid) > 0
-    }
-
     /// The keyboard route to a preview panel: show the frontmost app's
     /// windows centred, with no hovering at all.
     private func previewFrontmostApp() {
