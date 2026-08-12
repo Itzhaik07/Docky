@@ -307,6 +307,7 @@ final class Switcher {
         }
         if visible.indices.contains(selection) {
             let entry = visible[selection]
+            DockKeeper.shared.restoreBeforeActivating()
             WindowActions.focus(entry.snapshot.id, app: entry.app)
             Feedback.shared.commit()
         }

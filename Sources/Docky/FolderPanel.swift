@@ -90,6 +90,7 @@ final class FolderPanel {
             overflow: overflow,
             state: state,
             onOpen: { [weak self] fileURL in
+                DockKeeper.shared.restoreBeforeActivating()
                 NSWorkspace.shared.open(fileURL)
                 self?.hide()
             },

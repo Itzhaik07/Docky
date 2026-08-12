@@ -83,6 +83,19 @@ final class DockKeeper {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
     }
 
+    /// Restore auto-hide *now*, before an action that brings a window
+    /// forward.
+    ///
+    /// While suppression is on, the Dock occupies screen space and
+    /// `visibleFrame` is correspondingly smaller. An app unhidden or focused
+    /// in that moment lays itself out for the smaller frame — and stays that
+    /// size after the Dock tucks away again, so windows visibly shrink. Every
+    /// path that focuses, unhides or activates something must call this
+    /// first, so the app only ever sees the resting screen geometry.
+    func restoreBeforeActivating() {
+        restoreNow()
+    }
+
     /// Immediate restore — for app termination.
     func restoreNow() {
         restoreWork?.cancel()

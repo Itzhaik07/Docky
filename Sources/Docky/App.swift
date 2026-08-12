@@ -313,6 +313,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self, !app.isTerminated else { return }
                 self.previewPanel.hide()
                 self.folderPanel.hide()
+                DockKeeper.shared.restoreBeforeActivating()
                 app.hide()
                 Feedback.shared.commit()
             }
@@ -336,6 +337,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 includeMinimized: self.prefs.includeMinimized,
                 recency: Recency.shared.windowIDs)
             guard generation == self.hoverGeneration, !windows.isEmpty else { return }
+            DockKeeper.shared.restoreBeforeActivating()
             previewPanel.showCentered(app: app, windows: windows)
             Feedback.shared.glide()
         }

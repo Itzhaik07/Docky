@@ -46,6 +46,7 @@ final class PreviewPanel {
     func pick(_ number: Int) {
         let index = number - 1
         guard shownWindows.indices.contains(index), let app = shownApp else { return }
+        DockKeeper.shared.restoreBeforeActivating()
         WindowActions.focus(shownWindows[index].id, app: app)
         if Preferences.shared.clickRaisesApp { app.activate() }
         Feedback.shared.commit()
@@ -211,9 +212,16 @@ final class PreviewPanel {
             onCardHover: { [weak self] id, hovering in
                 self?.cardHover(id, hovering: hovering, app: app, windows: windows)
             },
-            onQuit: { [weak self] in app.terminate(); self?.hide() },
-            onHide: { [weak self] in app.hide(); self?.hide() },
+            onQuit: { [weak self] in
+                DockKeeper.shared.restoreBeforeActivating()
+                app.terminate(); self?.hide()
+            },
+            onHide: { [weak self] in
+                DockKeeper.shared.restoreBeforeActivating()
+                app.hide(); self?.hide()
+            },
             onNewWindow: { [weak self] in
+                DockKeeper.shared.restoreBeforeActivating()
                 // The universal "new window" gesture: reactivate the app and
                 // send Cmd-N to it. Works for anything with a File > New.
                 app.activate()
@@ -221,6 +229,10 @@ final class PreviewPanel {
                 self?.hide()
             },
             onSelect: { [weak self] id in
+                // Let the Dock resume auto-hiding BEFORE the app comes
+                // forward, or it lays out for the Dock-occupied screen and
+                // keeps that size afterwards.
+                DockKeeper.shared.restoreBeforeActivating()
                 // Option-click opens a NEW window of the app instead of
                 // focusing the one you clicked.
                 if NSEvent.modifierFlags.contains(.option) {
