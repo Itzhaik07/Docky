@@ -81,6 +81,10 @@ final class PreviewPanel {
     /// invalidate any in-flight refresh that would otherwise resurrect it.
     var onAutoDismiss: (() -> Void)?
 
+    /// Fired whenever this panel appears or disappears, so the owner can
+    /// reconcile global state (currently the Dock auto-hide suppression).
+    var onVisibilityChange: (() -> Void)?
+
     var isVisible: Bool { panel?.isVisible ?? false }
 
     /// Which screen edge the Dock hugs, inferred from the icon frame — the
@@ -244,6 +248,7 @@ final class PreviewPanel {
         if !dockFrame.isEmpty { self.shownDockFrame = dockFrame }
         self.iconFrame = iconFrame
         DockKeeper.shared.keepRevealed()
+        onVisibilityChange?()
         startDismissWatch()
     }
 
@@ -296,7 +301,7 @@ final class PreviewPanel {
     }
 
     func hide() {
-        DockKeeper.shared.release()
+        let wasVisible = panel?.isVisible ?? false
         lastHoveredCard = 0
         peekTimer?.invalidate()
         peekTimer = nil
@@ -307,6 +312,7 @@ final class PreviewPanel {
         anchoredOrigin = nil
         interactionGraceUntil = .distantPast
         scrollSelection = 0
+        if wasVisible { onVisibilityChange?() }
         dismissTimer?.invalidate()
         dismissTimer = nil
         pointerMisses = 0

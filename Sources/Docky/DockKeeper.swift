@@ -50,6 +50,17 @@ final class DockKeeper {
         }
     }
 
+    /// Reconcile suppression against whether ANY panel is currently on screen.
+    ///
+    /// Call sites used to pair keepRevealed/release per panel, which broke as
+    /// soon as two panels existed: hiding the folder panel released
+    /// suppression that the preview panel still needed, scheduling a restore
+    /// that raced the next show. Suppression is global, so the decision must
+    /// be too.
+    func sync(anyPanelVisible: Bool) {
+        if anyPanelVisible { keepRevealed() } else { release() }
+    }
+
     /// A panel is up: keep the Dock out. No-op when auto-hide is off.
     func keepRevealed() {
         restoreWork?.cancel()

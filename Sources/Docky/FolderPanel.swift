@@ -29,26 +29,74 @@ final class FolderPanel {
 
     var isVisible: Bool { panel?.isVisible ?? false }
 
-    private static let maxEntries = 15
+    /// Fired whenever this panel appears or disappears.
+    var onVisibilityChange: (() -> Void)?
+
+    /// Guards against a slow listing landing after the pointer moved on.
+    private var generation = 0
+
+    nonisolated private static let maxEntries = 15
+
+    /// What a directory read produced. Failure and emptiness are different
+    /// facts and must not render the same: the Trash needs Full Disk Access,
+    /// which never prompts, so a denied read would otherwise report the user's
+    /// full Trash as "Empty".
+    enum Listing {
+        case contents(entries: [Entry], total: Int)
+        case unreadable(needsFullDiskAccess: Bool)
+    }
 
     func show(folder url: URL, title: String,
               nearIconFrame iconFrame: CGRect, dockFrame: CGRect) {
-        let (entries, total) = Self.contents(of: url)
-        // An empty folder still shows — "Empty" is information too, and for
-        // the Trash it's the good news.
+        // Directory listing, per-file date reads and icon loading are file I/O.
+        // On a big Downloads folder, a network volume, or a sleeping external
+        // drive, doing that on the main actor during a hover freezes the whole
+        // UI. Read off-main, render on-main.
+        generation += 1
+        let token = generation
         shownURL = url
+        Task.detached(priority: .userInitiated) {
+            let listing = Self.read(url)
+            await MainActor.run {
+                guard self.generation == token else { return }
+                self.present(listing, folder: url, title: title,
+                             nearIconFrame: iconFrame, dockFrame: dockFrame)
+            }
+        }
+    }
+
+    private func present(_ listing: Listing, folder url: URL, title: String,
+                         nearIconFrame iconFrame: CGRect, dockFrame: CGRect) {
+        let entries: [Entry]
+        let overflow: Int
+        let state: FolderGrid.State
+        switch listing {
+        case .contents(let found, let total):
+            entries = found
+            overflow = max(0, total - found.count)
+            state = total == 0 ? .empty : .listing
+        case .unreadable(let needsFDA):
+            entries = []
+            overflow = 0
+            state = needsFDA ? .needsFullDiskAccess : .unreadable
+        }
 
         let content = FolderGrid(
             title: title.isEmpty ? url.lastPathComponent : title,
             entries: entries,
-            overflow: max(0, total - entries.count),
-            isEmpty: total == 0,
+            overflow: overflow,
+            state: state,
             onOpen: { [weak self] fileURL in
                 NSWorkspace.shared.open(fileURL)
                 self?.hide()
             },
             onReveal: { [weak self] in
                 NSWorkspace.shared.activateFileViewerSelecting([url])
+                self?.hide()
+            },
+            onGrantAccess: { [weak self] in
+                NSWorkspace.shared.open(URL(string:
+                    "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
                 self?.hide()
             })
 
@@ -104,12 +152,13 @@ final class FolderPanel {
         panel.orderFrontRegardless()
 
         self.iconFrame = iconFrame
-        DockKeeper.shared.keepRevealed()
+        onVisibilityChange?()
         startDismissWatch()
     }
 
     func hide() {
-        DockKeeper.shared.release()
+        generation += 1
+        let wasVisible = panel?.isVisible ?? false
         panel?.orderOut(nil)
         shownURL = nil
         dismissTimer?.invalidate()
@@ -117,7 +166,9 @@ final class FolderPanel {
         pointerMisses = 0
         // Release the grid's icons with the panel.
         hosting?.rootView = FolderGrid(title: "", entries: [], overflow: 0,
-                                       isEmpty: true, onOpen: { _ in }, onReveal: {})
+                                       state: .empty, onOpen: { _ in },
+                                       onReveal: {}, onGrantAccess: {})
+        if wasVisible { onVisibilityChange?() }
     }
 
     private func startDismissWatch() {
@@ -144,42 +195,55 @@ final class FolderPanel {
 
     // MARK: - Directory listing
 
-    private static func contents(of url: URL) -> (entries: [Entry], total: Int) {
+    /// Off-main directory read. Distinguishes "empty" from "couldn't read".
+    nonisolated private static func read(_ url: URL) -> Listing {
         let fm = FileManager.default
-        guard let all = try? fm.contentsOfDirectory(
-            at: url,
-            includingPropertiesForKeys: [.contentModificationDateKey],
-            options: [.skipsHiddenFiles])
-        else { return ([], 0) }
+        let all: [URL]
+        do {
+            all = try fm.contentsOfDirectory(
+                at: url,
+                includingPropertiesForKeys: [.contentModificationDateKey],
+                options: [.skipsHiddenFiles])
+        } catch {
+            // A denied read on the Trash (or any protected location) means
+            // Full Disk Access, which macOS never prompts for — so we have to
+            // say it ourselves or the user just sees a lie.
+            let denied = (error as NSError).code == NSFileReadNoPermissionError
+            return .unreadable(needsFullDiskAccess: denied)
+        }
 
+        // Fetch each modification date ONCE rather than inside the comparator,
+        // where a sort would re-stat the same file O(log n) times.
+        let dated = all.map { fileURL -> (URL, Date) in
+            let date = (try? fileURL.resourceValues(forKeys: [.contentModificationDateKey])
+                          .contentModificationDate) ?? .distantPast
+            return (fileURL, date)
+        }
         // Most recently modified first — for Downloads and the Trash, the
         // thing you want is almost always the newest thing.
-        let sorted = all.sorted { a, b in
-            let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey])
-                        .contentModificationDate) ?? .distantPast
-            let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey])
-                        .contentModificationDate) ?? .distantPast
-            return da > db
-        }
+        let sorted = dated.sorted { $0.1 > $1.1 }
 
-        let shown = sorted.prefix(maxEntries).map { fileURL in
-            Entry(url: fileURL,
-                  name: fileURL.lastPathComponent,
-                  icon: NSWorkspace.shared.icon(forFile: fileURL.path))
+        let shown = sorted.prefix(maxEntries).map { pair in
+            Entry(url: pair.0,
+                  name: pair.0.lastPathComponent,
+                  icon: NSWorkspace.shared.icon(forFile: pair.0.path))
         }
-        return (Array(shown), all.count)
+        return .contents(entries: Array(shown), total: all.count)
     }
 }
 
 // MARK: - View
 
 struct FolderGrid: View {
+    enum State { case listing, empty, unreadable, needsFullDiskAccess }
+
     let title: String
     let entries: [FolderPanel.Entry]
     let overflow: Int
-    let isEmpty: Bool
+    let state: State
     let onOpen: (URL) -> Void
     let onReveal: () -> Void
+    let onGrantAccess: () -> Void
 
     private let columns = [GridItem(.adaptive(minimum: 76, maximum: 76), spacing: 8)]
 
@@ -203,13 +267,31 @@ struct FolderGrid: View {
             }
             .padding(.horizontal, 4)
 
-            if isEmpty {
+            switch state {
+            case .empty:
                 Text("Empty")
                     .font(.callout)
                     .foregroundStyle(.tertiary)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 24)
-            } else {
+            case .unreadable:
+                Text("Can't read this folder")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 24)
+            case .needsFullDiskAccess:
+                VStack(spacing: 8) {
+                    Text("Docky needs Full Disk Access to read this")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    Button("Open System Settings", action: onGrantAccess)
+                        .controlSize(.small)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 18)
+            case .listing:
                 LazyVGrid(columns: columns, spacing: 10) {
                     ForEach(entries) { entry in
                         FileCell(entry: entry, onOpen: onOpen)

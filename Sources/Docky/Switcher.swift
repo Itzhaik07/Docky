@@ -235,12 +235,11 @@ final class Switcher {
                 self.selection = self.visible.count > 1 ? 1 : 0
             }
             guard !self.visible.isEmpty else {
-                // Genuinely nothing to switch between. Only this session may
-                // disarm the tap.
-                if self.isCurrent(token) {
-                    self.engaged = false
-                    self.tap?.disengage()
-                }
+                // Nothing to show. close() rather than disengaging inline:
+                // a filter typed during the awaits may already have presented
+                // a "No windows match" panel, and an inline disengage left it
+                // on screen with Escape and Return both dead.
+                if self.isCurrent(token) { self.close() }
                 return
             }
             if self.consumePendingCommit() { return }
@@ -429,10 +428,20 @@ struct SwitcherStrip: View {
             }
             strip
             HStack(spacing: 14) {
-                hint("W", "close")
-                hint("M", "minimize")
-                hint("H", "hide app")
-                if filter.isEmpty { hint("type", "filter") }
+                // Window actions require the modifier held AND no active
+                // filter — the same gate the tap enforces. Advertising them
+                // unconditionally told users to press keys that would type
+                // into whatever is behind the panel.
+                if filter.isEmpty {
+                    hint("⌥W", "close")
+                    hint("⌥M", "minimize")
+                    hint("⌥H", "hide app")
+                    hint("type", "filter")
+                } else {
+                    hint("⏎", "switch")
+                    hint("⌫", "clear")
+                    hint("esc", "cancel")
+                }
             }
             .padding(.horizontal, 18)
             .padding(.bottom, 12)

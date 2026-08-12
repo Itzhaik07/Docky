@@ -83,6 +83,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         previewPanel.onAutoDismiss = { [weak self] in
             self?.hoverGeneration += 1
         }
+        // Dock auto-hide suppression is global, so it must be reconciled from
+        // whether ANY panel is on screen — not paired per panel, which broke
+        // as soon as there were two of them.
+        let syncDock: () -> Void = { [weak self] in
+            guard let self else { return }
+            DockKeeper.shared.sync(
+                anyPanelVisible: self.previewPanel.isVisible || self.folderPanel.isVisible)
+        }
+        previewPanel.onVisibilityChange = syncDock
+        folderPanel.onVisibilityChange = syncDock
         dockWatcher.start()
 
         // Touch Recency so it seeds and starts observing before first use,
@@ -230,8 +240,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
-        // An app hover replaces any folder preview.
-        folderPanel.hide()
+        // An app hover replaces any folder preview — but only if one is up.
+        // Hiding unconditionally fired a visibility change on every single
+        // Dock hover, which reconciled the Dock keeper needlessly.
+        if folderPanel.isVisible { folderPanel.hide() }
 
         // A detent as the hover crosses onto a new app's icon — the finger
         // is on the trackpad (it's moving the pointer), so this is always felt.

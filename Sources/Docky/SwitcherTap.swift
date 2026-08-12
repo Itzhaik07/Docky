@@ -90,8 +90,40 @@ final class SwitcherTap: @unchecked Sendable {
     /// commit-on-release for the rest of the session.
     private var filterLength = 0
 
+    /// The character a key produces with no modifiers applied.
+    ///
+    /// With Option held the OS composes accented glyphs (Option+a → "å"), so
+    /// reading the event directly gives the wrong letter for both filtering
+    /// and key matching. Copying the event and clearing its flags recovers
+    /// what the user actually pressed.
+    private static func unmodifiedCharacter(of event: CGEvent) -> String? {
+        guard let plain = event.copy() else { return nil }
+        plain.flags = []
+        var length = 0
+        var chars = [UniChar](repeating: 0, count: 4)
+        plain.keyboardGetUnicodeString(maxStringLength: 4,
+                                       actualStringLength: &length,
+                                       unicodeString: &chars)
+        guard length > 0 else { return nil }
+        return String(utf16CodeUnits: chars, count: length)
+    }
+
+    /// The "cycle within this app" key: backtick where a layout has one,
+    /// otherwise the key in that physical position — which is what users of
+    /// non-US layouts reach for, since the binding is muscle memory about
+    /// where the key *is*.
+    private static func isAppCycleCharacter(_ character: String?, keyCode: Int64) -> Bool {
+        if let character, ["`", "~", "§", "±", "^", "²", "<", ">"].contains(character) {
+            return true
+        }
+        // Fall back to the physical position (US backtick / ISO section key).
+        return keyCode == backtickKey || keyCode == isoSectionKey
+    }
+
     private static let tabKey: Int64 = 48
     private static let backtickKey: Int64 = 50
+    /// The extra key ISO keyboards have beside Left Shift / above Tab.
+    private static let isoSectionKey: Int64 = 10
     private static let escapeKey: Int64 = 53
     private static let returnKey: Int64 = 36
     private static let deleteKey: Int64 = 51
@@ -180,6 +212,7 @@ final class SwitcherTap: @unchecked Sendable {
 
         if type == .keyDown {
             let key = event.getIntegerValueField(.keyboardEventKeycode)
+            let plainChar = Self.unmodifiedCharacter(of: event)
 
             if !engaged {
                 // modifier+Tab / modifier+` (no Command — that's Apple's).
@@ -191,7 +224,12 @@ final class SwitcherTap: @unchecked Sendable {
                         send(.engage)
                         return nil   // swallow
                     }
-                    if key == Self.backtickKey, appCycle {
+                    // Match the app-cycle key by CHARACTER, not keycode.
+                    // Keycode 50 is backtick only on US-style layouts; on a
+                    // German keyboard it is the caret, on French the
+                    // superscript-two. Comparing the produced character makes
+                    // the binding mean the same key everywhere.
+                    if appCycle, Self.isAppCycleCharacter(plainChar, keyCode: key) {
                         engaged = true
                         filtering = false
                         filterLength = 0
@@ -215,7 +253,10 @@ final class SwitcherTap: @unchecked Sendable {
 
             // Navigation and actions are ours.
             switch key {
-            case Self.tabKey, Self.backtickKey:
+            case Self.tabKey:
+                send(flags.contains(.maskShift) ? .previous : .next)
+                return nil
+            case _ where Self.isAppCycleCharacter(plainChar, keyCode: key):
                 send(flags.contains(.maskShift) ? .previous : .next)
                 return nil
             case Self.rightKey:
@@ -259,26 +300,13 @@ final class SwitcherTap: @unchecked Sendable {
             }
 
             // Type-to-filter: printable characters narrow the list.
-            if typing, !flags.contains(.maskCommand) {
-                var length = 0
-                var chars = [UniChar](repeating: 0, count: 4)
-                // Strip modifiers before decoding: with Option held the OS
-                // composes accented glyphs (Option+a → "å"), so the filter
-                // never saw the letter the user actually pressed.
-                let plain = event.copy() ?? event
-                plain.flags = []
-                plain.keyboardGetUnicodeString(maxStringLength: 4, actualStringLength: &length,
-                                               unicodeString: &chars)
-                if length > 0 {
-                    let text = String(utf16CodeUnits: chars, count: length)
-                    if let scalar = text.unicodeScalars.first,
-                       !CharacterSet.controlCharacters.contains(scalar) {
-                        filtering = true
-                        filterLength += 1
-                        send(.filter(text))
-                        return nil
-                    }
-                }
+            if typing, !flags.contains(.maskCommand), let text = plainChar,
+               let scalar = text.unicodeScalars.first,
+               !CharacterSet.controlCharacters.contains(scalar) {
+                filtering = true
+                filterLength += 1
+                send(.filter(text))
+                return nil
             }
 
             return Unmanaged.passUnretained(event)

@@ -54,6 +54,24 @@ final class WelcomeWindow {
             self.window = window
         }
 
+        // Closing with the red button is the natural gesture and must count
+        // as dismissal — otherwise the window reopens every launch and the
+        // poll timer runs for the life of the process.
+        if let window {
+            NotificationCenter.default.removeObserver(
+                self, name: NSWindow.willCloseNotification, object: window)
+            NotificationCenter.default.addObserver(
+                forName: NSWindow.willCloseNotification, object: window, queue: .main
+            ) { _ in
+                MainActor.assumeIsolated {
+                    if AXIsProcessTrusted() && CGPreflightScreenCaptureAccess() {
+                        Preferences.shared.hasSeenWelcome = true
+                    }
+                    self.close()
+                }
+            }
+        }
+
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
 
