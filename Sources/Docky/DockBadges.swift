@@ -250,6 +250,11 @@ final class WindowCountCache {
         Preferences.shared.includeMinimized ? (total[pid] ?? 0) : (visible[pid] ?? 0)
     }
 
+    /// Non-minimized windows only, regardless of the includeMinimized
+    /// preference — callers asking "is anything actually on screen" need the
+    /// fact, not the display setting.
+    func visibleCount(for pid: pid_t) -> Int { visible[pid] ?? 0 }
+
     /// Distinguishes a real zero from never-seeded.
     func has(_ pid: pid_t) -> Bool { total[pid] != nil }
 

@@ -290,8 +290,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                   let app = item.runningApp,
                   !app.isTerminated,
                   app.bundleIdentifier != Bundle.main.bundleIdentifier,
+                  // A hidden app's icon click is a SHOW, not a hide. macOS
+                  // activates it as part of that click, so by the time we
+                  // look it is already frontmost — without this the gesture
+                  // hid the very window the user just asked to see, which is
+                  // why showing an app took two clicks.
+                  !app.isHidden,
                   NSWorkspace.shared.frontmostApplication?.processIdentifier
                       == app.processIdentifier,
+                  // It must also have something visible to hide. With every
+                  // window minimized, the click is a restore.
+                  hasVisibleWindow(app),
                   // The pointer must genuinely be on that icon, not merely
                   // hovering the Dock somewhere near it.
                   item.iconFrame.insetBy(dx: -4, dy: -4).contains(
@@ -310,7 +319,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // activation that follows on mouse-up — which is exactly why it
             // "barely worked".
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
-                guard let self, !app.isTerminated else { return }
+                // Re-check on the way out: anything that hid or un-hid the
+                // app in the meantime means this click was not a hide.
+                guard let self, !app.isTerminated, !app.isHidden else { return }
                 self.previewPanel.hide()
                 self.folderPanel.hide()
                 DockKeeper.shared.restoreBeforeActivating()
@@ -318,6 +329,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Feedback.shared.commit()
             }
         }
+    }
+
+    /// Whether the app has at least one window that isn't minimized, using
+    /// the counts the store already maintains — no enumeration on the click
+    /// path.
+    private func hasVisibleWindow(_ app: NSRunningApplication) -> Bool {
+        let pid = app.processIdentifier
+        // Lenient by design: only block when we AFFIRMATIVELY know there is
+        // nothing on screen. The count is populated by hovering or the badge
+        // poll, so with previews disabled it may never have been seeded —
+        // and an unseeded app must not silently disable the gesture.
+        guard WindowCountCache.shared.has(pid) else { return true }
+        return WindowCountCache.shared.visibleCount(for: pid) > 0
     }
 
     /// The keyboard route to a preview panel: show the frontmost app's
