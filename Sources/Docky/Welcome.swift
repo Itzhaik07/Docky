@@ -42,11 +42,14 @@ final class WelcomeWindow {
             let hosting = NSHostingController(rootView: view)
             let window = NSWindow(contentViewController: hosting)
             window.title = "Welcome to Docky"
-            window.styleMask = [.titled, .closable, .fullSizeContentView]
-            window.titlebarAppearsTransparent = true
-            window.isMovableByWindowBackground = true
+            // No fullSizeContentView: the title bar must own its own strip,
+            // or it overlays the header and eats into the content's room.
+            window.styleMask = [.titled, .closable]
             window.isReleasedWhenClosed = false
-            window.setContentSize(NSSize(width: 440, height: 430))
+            // Size to what the view actually measured.
+            let fitted = hosting.view.fittingSize
+            window.setContentSize(NSSize(width: 440,
+                                         height: max(fitted.height, 360)))
             window.center()
             self.window = window
         }
@@ -119,14 +122,15 @@ struct WelcomeView: View {
             }
             .padding(20)
 
-            Spacer(minLength: 0)
             Divider()
             footer
         }
-        // Pin the size. Without this the greedy Spacer gives the hosting
-        // controller an unbounded ideal height and the window grows to fill
-        // the screen, beating whatever setContentSize asked for.
-        .frame(width: 440, height: 430)
+        // Width is fixed; height is whatever the content needs. A greedy
+        // Spacer here made the ideal height unbounded (window filled the
+        // screen); hardcoding a height instead clipped the footer. Let it
+        // measure itself and size the window to the result.
+        .frame(width: 440)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var header: some View {
@@ -134,10 +138,10 @@ struct WelcomeView: View {
             if let icon = NSImage(named: "AppIcon") ?? NSApp.applicationIconImage {
                 Image(nsImage: icon)
                     .resizable()
-                    .frame(width: 72, height: 72)
+                    .frame(width: 64, height: 64)
             }
             Text("Docky")
-                .font(.system(size: 22, weight: .semibold))
+                .font(.system(size: 20, weight: .semibold))
             Text("Hover a Dock icon to see that app's windows.\nHold ⌥ and press Tab to switch between them.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -145,8 +149,8 @@ struct WelcomeView: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity)
-        .padding(.top, 28)
-        .padding(.bottom, 22)
+        .padding(.top, 24)
+        .padding(.bottom, 18)
         .padding(.horizontal, 24)
     }
 
