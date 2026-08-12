@@ -28,6 +28,7 @@ final class SwitcherTap: @unchecked Sendable {
         case backspace       // Delete while engaged
         case clearFilter     // filter emptied
         case pick(Int)       // 1-9 while engaged: jump to that window
+        case previewFront    // modifier+P while idle: preview the front app
     }
 
     var onCommand: (@Sendable (Command) -> Void)?
@@ -47,6 +48,7 @@ final class SwitcherTap: @unchecked Sendable {
     private var _appCycleEnabled = true
     private var _sticky = false
     private var _typeToFilter = true
+    private var _previewHotkey = true
 
     /// "option" or "control".
     func setModifier(_ name: String) {
@@ -69,16 +71,23 @@ final class SwitcherTap: @unchecked Sendable {
         configLock.unlock()
     }
 
+    func setPreviewHotkeyEnabled(_ enabled: Bool) {
+        configLock.lock()
+        _previewHotkey = enabled
+        configLock.unlock()
+    }
+
     func setTypeToFilter(_ enabled: Bool) {
         configLock.lock()
         _typeToFilter = enabled
         configLock.unlock()
     }
 
-    private var config: (modifier: CGEventFlags, appCycle: Bool, sticky: Bool, typing: Bool) {
+    private var config: (modifier: CGEventFlags, appCycle: Bool, sticky: Bool,
+                         typing: Bool, previewHotkey: Bool) {
         configLock.lock()
         defer { configLock.unlock() }
-        return (_modifier, _appCycleEnabled, _sticky, _typeToFilter)
+        return (_modifier, _appCycleEnabled, _sticky, _typeToFilter, _previewHotkey)
     }
 
     /// True once the user has typed a filter — while filtering, plain letters
@@ -135,6 +144,7 @@ final class SwitcherTap: @unchecked Sendable {
         18: 1, 19: 2, 20: 3, 21: 4, 23: 5, 22: 6, 26: 7, 28: 8, 25: 9,
     ]
 
+    private static let pKey: Int64 = 35
     private static let wKey: Int64 = 13
     private static let mKey: Int64 = 46
     private static let hKey: Int64 = 4
@@ -214,7 +224,7 @@ final class SwitcherTap: @unchecked Sendable {
         }
 
         let flags = event.flags
-        let (modifier, appCycle, sticky, typing) = config
+        let (modifier, appCycle, sticky, typing, previewHotkey) = config
 
         if type == .keyDown {
             let key = event.getIntegerValueField(.keyboardEventKeycode)

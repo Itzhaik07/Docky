@@ -139,6 +139,11 @@ actor WindowStore {
             }
         }
 
+        // Keep the badge overlay's counts current without it enumerating
+        // anything itself.
+        let count = snapshots.count
+        await MainActor.run { WindowCountCache.shared.set(count, for: pid) }
+
         // Capture thumbnails, one IPC round trip per window, storing into
         // the main-actor cache as each completes.
         for snapshot in snapshots {
@@ -159,6 +164,7 @@ actor WindowStore {
         let ids = (byApp.removeValue(forKey: pid) ?? []).map(\.id)
         await MainActor.run {
             for id in ids { HandleTable.shared.forget(id) }
+            WindowCountCache.shared.forget(pid)
         }
     }
 

@@ -71,6 +71,7 @@ final class Switcher {
         case .backspace: backspaceFilter()
         case .clearFilter: filter = ""; refilter()
         case .pick(let index): pick(index)
+        case .previewFront: break   // handled by AppDelegate, not the switcher
         }
     }
 

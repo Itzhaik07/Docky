@@ -102,6 +102,18 @@ final class PreviewPanel {
         return .bottom
     }
 
+    /// Show the panel centred on the pointer's screen, for the keyboard route
+    /// where there is no Dock icon to anchor to.
+    func showCentered(app: NSRunningApplication, windows: [WindowSnapshot]) {
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { $0.frame.contains(mouse) }
+            ?? NSScreen.main ?? NSScreen.screens[0]
+        // A zero-size anchor at screen centre makes the normal placement code
+        // fall through to "above the anchor", which centres the panel.
+        let anchor = CGRect(x: screen.frame.midX, y: screen.frame.midY, width: 0, height: 0)
+        show(app: app, windows: windows, nearIconFrame: anchor, dockFrame: .zero)
+    }
+
     func show(app: NSRunningApplication, windows: [WindowSnapshot],
               nearIconFrame iconFrame: CGRect, dockFrame: CGRect = .zero) {
         let sameApp = shownPID == app.processIdentifier && (panel?.isVisible ?? false)
@@ -115,7 +127,7 @@ final class PreviewPanel {
         // Layout: match the Dock unless overridden. A side Dock gets a
         // vertical stack running parallel to it; a bottom Dock gets a row.
         let vertical: Bool
-        switch Preferences.shared.previewLayout {
+        switch Preferences.shared.layout(for: app) {
         case "vertical": vertical = true
         case "horizontal": vertical = false
         default: vertical = (side != .bottom)
@@ -162,8 +174,15 @@ final class PreviewPanel {
                 self?.hide()
             },
             onSelect: { [weak self] id in
-                WindowActions.focus(id, app: app)
-                if Preferences.shared.clickRaisesApp { app.activate() }
+                // Option-click opens a NEW window of the app instead of
+                // focusing the one you clicked.
+                if NSEvent.modifierFlags.contains(.option) {
+                    app.activate()
+                    WindowActions.sendNewWindow(to: app)
+                } else {
+                    WindowActions.focus(id, app: app)
+                    if Preferences.shared.clickRaisesApp { app.activate() }
+                }
                 self?.hide()
             },
             onClose: { [weak self] id in

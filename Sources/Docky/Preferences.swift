@@ -88,6 +88,32 @@ public final class Preferences {
     /// app so its other windows come forward (true).
     public var clickRaisesApp: Bool = false { didSet { save("clickRaisesApp", clickRaisesApp) } }
 
+    /// Draw a small window-count badge on each Dock icon.
+    public var showDockBadges: Bool = false { didSet { save("showDockBadges", showDockBadges) } }
+
+    /// Modifier+P shows the frontmost app's windows without hovering.
+    public var previewHotkeyEnabled: Bool = true { didSet { save("previewHotkeyEnabled", previewHotkeyEnabled) } }
+
+    /// Per-app layout overrides: bundle id → "auto" | "horizontal" | "vertical".
+    public var appLayouts: [String: String] = [:] {
+        didSet { save("appLayouts", appLayouts) }
+    }
+
+    public func layout(for app: NSRunningApplication) -> String {
+        guard let id = app.bundleIdentifier, let override = appLayouts[id] else {
+            return previewLayout
+        }
+        return override
+    }
+
+    public func setLayout(_ layout: String, for bundleID: String) {
+        if layout == "default" {
+            appLayouts.removeValue(forKey: bundleID)
+        } else {
+            appLayouts[bundleID] = layout
+        }
+    }
+
     /// Show Docky's own menu bar icon. Hiding it is a common ask for menu
     /// bar apps; relaunching Docky reopens Settings so it stays reachable.
     public var showMenuBarIcon: Bool = true { didSet { save("showMenuBarIcon", showMenuBarIcon) } }
@@ -186,6 +212,9 @@ public final class Preferences {
         showNumbers = bool("showNumbers", true)
         showMenuBarIcon = bool("showMenuBarIcon", true)
         excludedBundleIDs = defaults.stringArray(forKey: "excludedBundleIDs") ?? []
+        showDockBadges = bool("showDockBadges", false)
+        previewHotkeyEnabled = bool("previewHotkeyEnabled", true)
+        appLayouts = (defaults.dictionary(forKey: "appLayouts") as? [String: String]) ?? [:]
         panelOpacity = number("panelOpacity", 1.0)
         cornerRadius = number("cornerRadius", 14)
         accentSource = defaults.string(forKey: "accentSource") ?? "app"
@@ -246,6 +275,9 @@ public final class Preferences {
         windowSort = "recency"
         includeMinimized = true
         clickRaisesApp = false
+        showDockBadges = false
+        previewHotkeyEnabled = true
+        appLayouts = [:]
         switcherEnabled = true
         switcherModifier = "option"
         appCycleEnabled = true
@@ -265,7 +297,7 @@ public final class Preferences {
                     "hoverDelay", "showTitles", "showNumbers", "showMenuBarIcon",
                     "excludedBundleIDs", "panelOpacity", "cornerRadius", "accentSource",
                     "customAccentHue", "windowSort", "includeMinimized",
-                    "clickRaisesApp"] {
+                    "clickRaisesApp", "showDockBadges", "previewHotkeyEnabled", "appLayouts"] {
             defaults.removeObject(forKey: key)
         }
     }

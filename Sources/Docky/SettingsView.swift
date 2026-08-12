@@ -66,7 +66,14 @@ struct PreviewsTab: View {
                 Toggle("Clicking a window also raises its app",
                        isOn: $prefs.clickRaisesApp)
             } footer: {
-                Text("Off: only that window comes forward. On: the app's other windows come with it.")
+                Text("Off: only that window comes forward. On: the app's other windows come with it. **Option-click** always opens a new window instead.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
+            Section {
+                Toggle("Window count badges on Dock icons", isOn: $prefs.showDockBadges)
+            } footer: {
+                Text("Draws a small count on any Dock icon whose app has more than one window. This is the only feature that paints over another app's interface, so it's off by default.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -119,6 +126,7 @@ struct SwitcherTab: View {
                 Toggle("Switch within the current app", isOn: $prefs.appCycleEnabled)
                 Toggle("Type to filter", isOn: $prefs.typeToFilter)
                 Toggle("Stay open after releasing the modifier", isOn: $prefs.stickySwitcher)
+                Toggle("\(symbol)P previews the frontmost app", isOn: $prefs.previewHotkeyEnabled)
             } header: {
                 Text("Behaviour")
             } footer: {
@@ -220,6 +228,15 @@ struct AppsTab: View {
                                 get: { prefs.excludedBundleIDs.contains(id) },
                                 set: { _ in prefs.toggleExcluded(id) }))
                                 .toggleStyle(.checkbox)
+                            Picker("", selection: Binding(
+                                get: { prefs.appLayouts[id] ?? "default" },
+                                set: { prefs.setLayout($0, for: id) })) {
+                                Text("Default").tag("default")
+                                Text("Row").tag("horizontal")
+                                Text("Stack").tag("vertical")
+                            }
+                            .labelsHidden()
+                            .frame(width: 92)
                         }
                     }
                 }
@@ -227,15 +244,15 @@ struct AppsTab: View {
                 HStack {
                     Text("Per-app")
                     Spacer()
-                    Text("Blur   Off").font(.caption2).foregroundStyle(.secondary)
+                    Text("Blur   Off   Layout").font(.caption2).foregroundStyle(.secondary)
                 }
             } footer: {
-                Text("**Blur** keeps an app's thumbnails unreadable everywhere — good for password managers and banking, including in screenshots and screen shares. **Off** disables previews for that app entirely.")
+                Text("**Blur** keeps an app's thumbnails unreadable everywhere — good for password managers and banking, including in screenshots and screen shares. **Off** disables previews for that app entirely. **Layout** overrides the global arrangement for just that app.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
-        .frame(width: 460)
+        .frame(width: 560)
         .onAppear {
             apps = NSWorkspace.shared.runningApplications
                 .filter { $0.activationPolicy == .regular && $0.bundleIdentifier != nil }

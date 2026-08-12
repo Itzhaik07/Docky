@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let dockWatcher = DockWatcher()
     private let previewPanel = PreviewPanel()
     private let folderPanel = FolderPanel()
+    private let dockBadges = DockBadges()
     private let switcher = Switcher()
     private let switcherTap = SwitcherTap()
     private var statusItem: NSStatusItem?
@@ -115,7 +116,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switcher.tap = switcherTap
         switcherTap.onCommand = { [weak self] command in
             MainActor.assumeIsolated {
-                self?.switcher.handle(command)
+                guard let self else { return }
+                if case .previewFront = command {
+                    self.previewFrontmostApp()
+                    return
+                }
+                self.switcher.handle(command)
             }
         }
         applyPreferences()
@@ -137,6 +143,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switcherTap.setAppCycleEnabled(prefs.appCycleEnabled)
         switcherTap.setSticky(prefs.stickySwitcher)
         switcherTap.setTypeToFilter(prefs.typeToFilter)
+        switcherTap.setPreviewHotkeyEnabled(prefs.previewHotkeyEnabled)
+
+        if prefs.showDockBadges && prefs.previewsEnabled {
+            dockBadges.start()
+        } else {
+            dockBadges.stop()
+        }
 
         Feedback.shared.hapticsEnabled = prefs.hapticFeedback
         Feedback.shared.soundEnabled = prefs.soundFeedback
@@ -173,6 +186,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = prefs.hapticFeedback
             _ = prefs.soundFeedback
             _ = prefs.showMenuBarIcon
+            _ = prefs.showDockBadges
+            _ = prefs.previewHotkeyEnabled
         } onChange: { [weak self] in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -222,6 +237,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func openWelcome() {
         welcome.show()
+    }
+
+    /// The keyboard route to a preview panel: show the frontmost app's
+    /// windows centred, with no hovering at all.
+    private func previewFrontmostApp() {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+              !prefs.isExcluded(app) else { return }
+        let pid = app.processIdentifier
+        hoverGeneration += 1
+        let generation = hoverGeneration
+        folderPanel.hide()
+        Task { @MainActor [previewPanel] in
+            _ = await WindowStore.shared.refresh(pid: pid)
+            guard generation == self.hoverGeneration else { return }
+            let windows = await WindowStore.shared.presentable(
+                for: pid, sort: self.prefs.windowSort,
+                includeMinimized: self.prefs.includeMinimized,
+                recency: Recency.shared.windowIDs)
+            guard generation == self.hoverGeneration, !windows.isEmpty else { return }
+            previewPanel.showCentered(app: app, windows: windows)
+            Feedback.shared.glide()
+        }
     }
 
     private func hoverChanged(_ item: DockWatcher.HoveredItem?) {
