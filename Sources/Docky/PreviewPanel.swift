@@ -41,6 +41,17 @@ final class PreviewPanel {
     /// scroll to a card and click it, to commit.
     private var scrollSelection = -1
 
+    /// Focus the nth window shown, for the modifier+1-9 shortcut the cards'
+    /// number badges advertise.
+    func pick(_ number: Int) {
+        let index = number - 1
+        guard shownWindows.indices.contains(index), let app = shownApp else { return }
+        WindowActions.focus(shownWindows[index].id, app: app)
+        if Preferences.shared.clickRaisesApp { app.activate() }
+        Feedback.shared.commit()
+        hide()
+    }
+
     private func stepSelection(_ direction: Int) {
         guard !shownWindows.isEmpty else { return }
         let count = shownWindows.count

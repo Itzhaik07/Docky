@@ -21,8 +21,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let folderPanel = FolderPanel()
     private let dockBadges = DockBadges()
     private let dockClicks = DockClicks()
-    /// The app under the pointer right now, for the click-to-hide gesture.
-    private var hoveredApp: NSRunningApplication?
+    /// Pid captured at mouse-down for the click-to-hide gesture, acted on at
+    /// mouse-up. Nil whenever the click isn't a candidate.
+    private var hideCandidate: pid_t?
     private let switcher = Switcher()
     private let switcherTap = SwitcherTap()
     private var statusItem: NSStatusItem?
@@ -111,15 +112,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DockKeeper.shared.sync(
                 anyPanelVisible: self.previewPanel.isVisible || self.folderPanel.isVisible)
         }
-        previewPanel.onVisibilityChange = syncDock
+        previewPanel.onVisibilityChange = { [weak self] in
+            syncDock()
+            self?.switcherTap.setPreviewPanelUp(self?.previewPanel.isVisible ?? false)
+        }
         folderPanel.onVisibilityChange = syncDock
         dockWatcher.start()
 
         // Clicking the Dock icon of the already-frontmost app hides it.
         // Listen-only: the click is never swallowed, so the Dock keeps
         // behaving exactly as it does today and this rides on top.
-        dockClicks.onClick = { [weak self] _ in
-            MainActor.assumeIsolated { self?.dockIconClicked() }
+        dockClicks.onClick = { [weak self] edge, location in
+            MainActor.assumeIsolated { self?.dockClick(edge, at: location) }
         }
 
         // Touch Recency so it seeds and starts observing before first use,
@@ -136,6 +140,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self else { return }
                 if case .previewFront = command {
                     self.previewFrontmostApp()
+                    return
+                }
+                // A digit while a preview panel is up belongs to that panel,
+                // not the switcher.
+                if case .pick(let index) = command, self.previewPanel.isVisible {
+                    self.previewPanel.pick(index)
                     return
                 }
                 self.switcher.handle(command)
@@ -266,17 +276,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// A Dock icon was clicked. Only act when the pointer is over an icon
     /// whose app is ALREADY frontmost — the one case where macOS itself does
     /// nothing, so hiding cannot conflict with the click's normal effect.
-    private func dockIconClicked() {
-        guard prefs.clickDockIconToHide,
-              let app = hoveredApp,
-              !app.isTerminated,
-              app.isActive,
-              app.bundleIdentifier != Bundle.main.bundleIdentifier
-        else { return }
-        previewPanel.hide()
-        folderPanel.hide()
-        app.hide()
-        Feedback.shared.commit()
+    private func dockClick(_ edge: DockClicks.Edge, at location: CGPoint) {
+        guard prefs.clickDockIconToHide else { return }
+
+        switch edge {
+        case .down:
+            // Decide at mouse-DOWN, while the pre-click frontmost app is
+            // still frontmost — by mouse-up macOS may already have activated
+            // something. Compare pids rather than reading isActive, which is
+            // a cached property and lags.
+            hideCandidate = nil
+            guard let item = dockWatcher.currentHoveredItem(),
+                  let app = item.runningApp,
+                  !app.isTerminated,
+                  app.bundleIdentifier != Bundle.main.bundleIdentifier,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier
+                      == app.processIdentifier,
+                  // The pointer must genuinely be on that icon, not merely
+                  // hovering the Dock somewhere near it.
+                  item.iconFrame.insetBy(dx: -4, dy: -4).contains(
+                      CGPoint(x: location.x,
+                              y: (NSScreen.screens.first?.frame.maxY ?? 0) - location.y))
+            else { return }
+            hideCandidate = app.processIdentifier
+
+        case .up:
+            guard let pid = hideCandidate else { return }
+            hideCandidate = nil
+            guard let app = NSRunningApplication(processIdentifier: pid),
+                  !app.isTerminated else { return }
+            // Let macOS finish its own click handling first. Hiding at
+            // mouse-down (the first version) was promptly undone by the
+            // activation that follows on mouse-up — which is exactly why it
+            // "barely worked".
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+                guard let self, !app.isTerminated else { return }
+                self.previewPanel.hide()
+                self.folderPanel.hide()
+                app.hide()
+                Feedback.shared.commit()
+            }
+        }
     }
 
     /// The keyboard route to a preview panel: show the frontmost app's
@@ -319,7 +359,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         guard let item, let app = item.runningApp else {
-            hoveredApp = nil
             lastHoverPID = 0
             hoverGeneration += 1
             // Small grace period so the pointer can travel from icon to panel
@@ -337,8 +376,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Hiding unconditionally fired a visibility change on every single
         // Dock hover, which reconciled the Dock keeper needlessly.
         if folderPanel.isVisible { folderPanel.hide() }
-
-        hoveredApp = app
 
         // Apps the user excluded get nothing at all.
         guard !prefs.isExcluded(app) else {

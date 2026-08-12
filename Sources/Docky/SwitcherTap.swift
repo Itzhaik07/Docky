@@ -49,6 +49,7 @@ final class SwitcherTap: @unchecked Sendable {
     private var _sticky = false
     private var _typeToFilter = true
     private var _previewHotkey = true
+    private var _previewPanelUp = false
 
     /// "option" or "control".
     func setModifier(_ name: String) {
@@ -77,6 +78,15 @@ final class SwitcherTap: @unchecked Sendable {
         configLock.unlock()
     }
 
+    /// Whether a hover preview panel is currently on screen. When it is,
+    /// modifier+1-9 picks from THAT panel — the number badges on its cards
+    /// would otherwise advertise a shortcut nothing handled.
+    func setPreviewPanelUp(_ up: Bool) {
+        configLock.lock()
+        _previewPanelUp = up
+        configLock.unlock()
+    }
+
     func setTypeToFilter(_ enabled: Bool) {
         configLock.lock()
         _typeToFilter = enabled
@@ -84,10 +94,11 @@ final class SwitcherTap: @unchecked Sendable {
     }
 
     private var config: (modifier: CGEventFlags, appCycle: Bool, sticky: Bool,
-                         typing: Bool, previewHotkey: Bool) {
+                         typing: Bool, previewHotkey: Bool, panelUp: Bool) {
         configLock.lock()
         defer { configLock.unlock() }
-        return (_modifier, _appCycleEnabled, _sticky, _typeToFilter, _previewHotkey)
+        return (_modifier, _appCycleEnabled, _sticky, _typeToFilter,
+                _previewHotkey, _previewPanelUp)
     }
 
     /// True once the user has typed a filter — while filtering, plain letters
@@ -237,7 +248,7 @@ final class SwitcherTap: @unchecked Sendable {
         }
 
         let flags = event.flags
-        let (modifier, appCycle, sticky, typing, previewHotkey) = config
+        let (modifier, appCycle, sticky, typing, previewHotkey, panelUp) = config
 
         if type == .keyDown {
             let key = event.getIntegerValueField(.keyboardEventKeycode)
@@ -271,6 +282,12 @@ final class SwitcherTap: @unchecked Sendable {
                     // swallowing navigation keys afterwards.
                     if previewHotkey, key == Self.pKey {
                         send(.previewFront)
+                        return nil
+                    }
+                    // modifier+1-9 while a preview panel is up picks from it,
+                    // matching the number badges drawn on its cards.
+                    if panelUp, let digit = Self.digit(from: plainChar, keyCode: key) {
+                        send(.pick(digit))
                         return nil
                     }
                 }

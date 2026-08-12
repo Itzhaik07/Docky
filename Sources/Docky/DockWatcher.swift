@@ -174,6 +174,22 @@ final class DockWatcher {
 
     // MARK: - Selection handling
 
+    /// A fresh read of whatever the pointer is over right now.
+    ///
+    /// The click-to-hide gesture must not trust the last hover event: that is
+    /// delivered behind the hover delay, so a quick click can land while the
+    /// remembered item is still the previous one — or nil.
+    func currentHoveredItem() -> HoveredItem? {
+        guard let list = dockListElement else { return nil }
+        var selectedRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(
+            list, kAXSelectedChildrenAttribute as CFString, &selectedRef) == .success,
+            let selected = selectedRef as? [AXUIElement],
+            let item = selected.first
+        else { return nil }
+        return resolve(item, dockFrame: frame(of: list) ?? .zero)
+    }
+
     private func selectionChanged() {
         guard let list = dockListElement else { return }
 

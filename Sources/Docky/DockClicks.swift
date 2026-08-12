@@ -5,17 +5,20 @@ import CoreGraphics
 ///
 /// **Listen-only, deliberately.** An active tap could swallow the click, but
 /// swallowing Dock clicks incorrectly would break the Dock itself — the most
-/// load-bearing UI on the machine. Instead this observes, and the decision to
-/// hide happens after macOS has already done whatever it was going to do.
-/// That is safe because clicking the *already-frontmost* app's icon is the one
-/// case where macOS does essentially nothing, so there is no behaviour to
-/// fight with.
+/// load-bearing UI on the machine. This observes instead, and acts only in the
+/// one case where the click has no effect of its own to fight with: the app
+/// under the pointer is already frontmost.
 ///
-/// The tap sees every left click system-wide, so the callback is a bare
-/// coordinate hand-off with no work in it.
+/// Both edges are reported. The first version acted on mouse-DOWN, which is
+/// why it barely worked: macOS handles a Dock click on mouse-UP, so hiding at
+/// down was promptly undone by the activation that followed. The decision is
+/// captured at down (while the pre-click frontmost app is still frontmost)
+/// and executed after up.
 final class DockClicks: @unchecked Sendable {
 
-    var onClick: (@Sendable (CGPoint) -> Void)?
+    enum Edge: Sendable { case down, up }
+
+    var onClick: (@Sendable (Edge, CGPoint) -> Void)?
 
     private var thread: Thread?
     private var runLoop: CFRunLoop?
@@ -36,7 +39,9 @@ final class DockClicks: @unchecked Sendable {
     }
 
     private func run() {
-        let mask: CGEventMask = 1 << CGEventType.leftMouseDown.rawValue
+        let mask: CGEventMask =
+            (1 << CGEventType.leftMouseDown.rawValue) |
+            (1 << CGEventType.leftMouseUp.rawValue)
         let refcon = Unmanaged.passUnretained(self).toOpaque()
 
         guard let tap = CGEvent.tapCreate(
@@ -44,10 +49,10 @@ final class DockClicks: @unchecked Sendable {
             place: .headInsertEventTap,
             options: .listenOnly,          // never modify or delay a Dock click
             eventsOfInterest: mask,
-            callback: { _, _, event, refcon in
+            callback: { _, type, event, refcon in
                 guard let refcon else { return nil }
                 let watcher = Unmanaged<DockClicks>.fromOpaque(refcon).takeUnretainedValue()
-                watcher.report(event.location)
+                watcher.report(type == .leftMouseDown ? .down : .up, event.location)
                 return nil
             },
             userInfo: refcon)
@@ -72,8 +77,8 @@ final class DockClicks: @unchecked Sendable {
         thread = nil
     }
 
-    private func report(_ location: CGPoint) {
+    private func report(_ edge: Edge, _ location: CGPoint) {
         guard let onClick else { return }
-        DispatchQueue.main.async { onClick(location) }
+        DispatchQueue.main.async { onClick(edge, location) }
     }
 }
