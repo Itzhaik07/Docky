@@ -33,6 +33,7 @@ final class PreviewPanel {
     private var iconFrame: CGRect = .zero
     private var shownWindows: [WindowSnapshot] = []
     private var shownApp: NSRunningApplication?
+    private var shownDockFrame: CGRect = .zero
 
     /// Scrolling over the panel walks a highlight through the windows. It
     /// deliberately does NOT focus as it goes — raising a window per scroll
@@ -48,7 +49,8 @@ final class PreviewPanel {
         Feedback.shared.step()
         // Re-render with the new highlight; no focus change.
         if let app = shownApp {
-            show(app: app, windows: shownWindows, nearIconFrame: iconFrame)
+            show(app: app, windows: shownWindows,
+                 nearIconFrame: iconFrame, dockFrame: shownDockFrame)
         }
     }
     private var dismissTimer: Timer?
@@ -96,7 +98,7 @@ final class PreviewPanel {
     }
 
     func show(app: NSRunningApplication, windows: [WindowSnapshot],
-              nearIconFrame iconFrame: CGRect) {
+              nearIconFrame iconFrame: CGRect, dockFrame: CGRect = .zero) {
         let sameApp = shownPID == app.processIdentifier && (panel?.isVisible ?? false)
         if !sameApp { scrollSelection = -1 }
         shownPID = app.processIdentifier
@@ -202,7 +204,9 @@ final class PreviewPanel {
            screen.visibleFrame.contains(CGRect(origin: anchored, size: size).insetBy(dx: 4, dy: 4)) {
             origin = anchored
         } else {
-            origin = position(size: size, iconFrame: iconFrame, side: side, on: screen)
+            origin = position(size: size, iconFrame: iconFrame,
+                              dockFrame: dockFrame.isEmpty ? shownDockFrame : dockFrame,
+                              side: side, on: screen)
             anchoredOrigin = origin
         }
         panel.setFrame(CGRect(origin: origin, size: size), display: true)
@@ -226,6 +230,7 @@ final class PreviewPanel {
 
         self.shownWindows = windows
         self.shownApp = app
+        if !dockFrame.isEmpty { self.shownDockFrame = dockFrame }
         self.iconFrame = iconFrame
         startDismissWatch()
     }
@@ -333,27 +338,51 @@ final class PreviewPanel {
     /// Place the strip adjacent to the icon, clear of the Dock, clamped to
     /// the visible frame (which macOS already defines as "not under the
     /// Dock" — the second line of defense).
-    private func position(size: CGSize, iconFrame: CGRect,
+    private func position(size: CGSize, iconFrame: CGRect, dockFrame: CGRect,
                           side: DockSide, on screen: NSScreen) -> CGPoint {
         let visible = screen.visibleFrame
         let gap: CGFloat = 12
 
+        // Clear the whole Dock, not just the icon. With auto-hide the Dock
+        // may still be sliding out when we place the panel, so the icon sits
+        // where the Dock *currently* is rather than where it will settle —
+        // position against the icon alone and the panel lands on top of the
+        // Dock's final resting place. The Dock's own frame gives us the
+        // strip's true extent; project it to its settled screen edge, since
+        // that too can be mid-animation.
+        var exclusion = iconFrame
+        if !dockFrame.isEmpty { exclusion = exclusion.union(dockFrame) }
+
         var origin: CGPoint
         switch side {
         case .left:
-            origin = CGPoint(x: iconFrame.maxX + gap,
+            let settledEdge = max(exclusion.maxX, screen.frame.minX + exclusion.width)
+            origin = CGPoint(x: settledEdge + gap,
                              y: iconFrame.midY - size.height / 2)
         case .right:
-            origin = CGPoint(x: iconFrame.minX - gap - size.width,
+            let settledEdge = min(exclusion.minX, screen.frame.maxX - exclusion.width)
+            origin = CGPoint(x: settledEdge - gap - size.width,
                              y: iconFrame.midY - size.height / 2)
         case .bottom:
+            let settledEdge = max(exclusion.maxY, screen.frame.minY + exclusion.height)
             origin = CGPoint(x: iconFrame.midX - size.width / 2,
-                             y: iconFrame.maxY + gap)
+                             y: settledEdge + gap)
         }
 
         origin.x = max(visible.minX + 8, min(origin.x, visible.maxX - size.width - 8))
         origin.y = max(visible.minY + 8, min(origin.y, visible.maxY - size.height - 8))
-        return origin
+
+        // Last line of defence: if the result still overlaps the Dock (a
+        // clamp against a small screen can push it back), shove it clear.
+        var placed = CGRect(origin: origin, size: size)
+        if !dockFrame.isEmpty && placed.intersects(exclusion.insetBy(dx: -4, dy: -4)) {
+            switch side {
+            case .left:   placed.origin.x = exclusion.maxX + gap
+            case .right:  placed.origin.x = exclusion.minX - gap - size.width
+            case .bottom: placed.origin.y = exclusion.maxY + gap
+            }
+        }
+        return placed.origin
     }
 }
 

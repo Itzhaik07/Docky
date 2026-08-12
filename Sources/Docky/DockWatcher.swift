@@ -28,7 +28,35 @@ final class DockWatcher {
         let title: String
         /// Icon frame in **AppKit screen coordinates** (bottom-left origin).
         let iconFrame: CGRect
+        /// The whole Dock strip, same coordinate space. With auto-hide the
+        /// Dock may still be sliding when we're asked to place a panel, so
+        /// callers must clear this rect rather than merely clearing the icon.
+        let dockFrame: CGRect
         let runningApp: NSRunningApplication?
+    }
+
+    /// Convert an AX element's position/size to AppKit screen coordinates.
+    /// AX reports top-left origin relative to the primary screen.
+    private func frame(of element: AXUIElement) -> CGRect? {
+        func attr(_ name: String) -> CFTypeRef? {
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success
+            else { return nil }
+            return value
+        }
+        guard let posValue = attr(kAXPositionAttribute),
+              let sizeValue = attr(kAXSizeAttribute),
+              CFGetTypeID(posValue) == AXValueGetTypeID(),
+              CFGetTypeID(sizeValue) == AXValueGetTypeID()
+        else { return nil }
+        var position = CGPoint.zero
+        var size = CGSize.zero
+        guard AXValueGetValue(posValue as! AXValue, .cgPoint, &position),
+              AXValueGetValue(sizeValue as! AXValue, .cgSize, &size)
+        else { return nil }
+        let primaryTop = NSScreen.screens.first?.frame.maxY ?? 0
+        return CGRect(x: position.x, y: primaryTop - position.y - size.height,
+                      width: size.width, height: size.height)
     }
 
     /// Fires with the hovered item, or nil when the pointer leaves the Dock.
@@ -152,10 +180,11 @@ final class DockWatcher {
             return
         }
 
-        onHoverChange?(resolve(item))
+        let dockFrame = dockListElement.flatMap { frame(of: $0) } ?? .zero
+        onHoverChange?(resolve(item, dockFrame: dockFrame))
     }
 
-    private func resolve(_ item: AXUIElement) -> HoveredItem? {
+    private func resolve(_ item: AXUIElement, dockFrame: CGRect) -> HoveredItem? {
         AXUIElementSetMessagingTimeout(item, 0.25)
         func attr(_ name: String) -> CFTypeRef? {
             var value: CFTypeRef?
@@ -173,27 +202,7 @@ final class DockWatcher {
         let subrole = attr(kAXSubroleAttribute) as? String
         let isAppItem = subrole == "AXApplicationDockItem"
 
-        // Icon frame: AX reports top-left-origin global coordinates relative
-        // to the PRIMARY screen; AppKit wants bottom-left. The flip must use
-        // the primary screen's height — using the desktop's max height breaks
-        // placement whenever a display sits above the primary.
-        var iconFrame = CGRect.zero
-        if let posValue = attr(kAXPositionAttribute),
-           let sizeValue = attr(kAXSizeAttribute),
-           CFGetTypeID(posValue) == AXValueGetTypeID(),
-           CFGetTypeID(sizeValue) == AXValueGetTypeID() {
-            var position = CGPoint.zero
-            var size = CGSize.zero
-            if AXValueGetValue(posValue as! AXValue, .cgPoint, &position),
-               AXValueGetValue(sizeValue as! AXValue, .cgSize, &size) {
-                let primaryTop = NSScreen.screens.first?.frame.maxY ?? 0
-                iconFrame = CGRect(
-                    x: position.x,
-                    y: primaryTop - position.y - size.height,
-                    width: size.width,
-                    height: size.height)
-            }
-        }
+        let iconFrame = frame(of: item) ?? .zero
 
         // Resolve to a running app via the bundle behind the icon. Only real,
         // foreground-capable apps count: without the activationPolicy check the
@@ -216,7 +225,8 @@ final class DockWatcher {
             }
         }
 
-        return HoveredItem(title: title, iconFrame: iconFrame, runningApp: running)
+        return HoveredItem(title: title, iconFrame: iconFrame,
+                           dockFrame: dockFrame, runningApp: running)
     }
 
     // MARK: - AX helpers

@@ -217,7 +217,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let cached = await WindowStore.shared.cached(for: pid)
             guard generation == self.hoverGeneration else { return }
             if !cached.isEmpty {
-                previewPanel.show(app: app, windows: cached, nearIconFrame: item.iconFrame)
+                previewPanel.show(app: app, windows: cached, nearIconFrame: item.iconFrame, dockFrame: item.dockFrame)
             } else {
                 // Moving from a cached app to an uncached one must not leave
                 // the previous app's panel up — clicks would act on it.
@@ -229,7 +229,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if fresh.isEmpty {
                 previewPanel.hide()
             } else {
-                previewPanel.show(app: app, windows: fresh, nearIconFrame: item.iconFrame)
+                previewPanel.show(app: app, windows: fresh, nearIconFrame: item.iconFrame, dockFrame: item.dockFrame)
             }
         }
     }
