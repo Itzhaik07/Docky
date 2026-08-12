@@ -39,8 +39,11 @@ for arg in "$@"; do
 done
 
 echo "==> Building ($CONFIG)"
-swift build -c "$CONFIG" 2>&1 | grep -v "was deprecated in macOS 27" | grep -v "^ *[0-9]* |" | grep -v "^ *|" | grep -v "^\[#" || true
-BIN=".build/$CONFIG/$APP_NAME"
+# Universal: SwiftPM builds host-arch only by default, which shipped
+# an arm64-only binary that simply will not launch on an Intel Mac.
+swift build -c "$CONFIG" --arch arm64 --arch x86_64 2>&1 | grep -v "was deprecated in macOS 27" | grep -v "^ *[0-9]* |" | grep -v "^ *|" | grep -v "^\[#" || true
+BIN=".build/apple/Products/$(echo "$CONFIG" | sed 's/^./\U&/')/$APP_NAME"
+[ -f "$BIN" ] || BIN=".build/$CONFIG/$APP_NAME"
 [ -f "$BIN" ] || { echo "build failed: no binary at $BIN" >&2; exit 1; }
 
 echo "==> Assembling $APP"
