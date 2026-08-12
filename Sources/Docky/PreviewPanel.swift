@@ -122,11 +122,15 @@ final class PreviewPanel {
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { $0.frame.contains(mouse) }
             ?? NSScreen.main ?? NSScreen.screens[0]
-        // A zero-size anchor at screen centre makes the normal placement code
-        // fall through to "above the anchor", which centres the panel.
-        let anchor = CGRect(x: screen.frame.midX, y: screen.frame.midY, width: 0, height: 0)
-        show(app: app, windows: windows, nearIconFrame: anchor, dockFrame: .zero,
-             summonedByKeyboard: true)
+        // Placement is computed directly (see centeredOrigin) rather than
+        // routed through the Dock-relative logic: handing that a zero-size
+        // anchor at screen centre made it take the "bottom Dock" branch and
+        // stack the panel UPWARD from the middle, so a tall one climbed into
+        // the menu bar and, on a notched Mac, behind the notch.
+        show(app: app, windows: windows,
+             nearIconFrame: CGRect(x: screen.frame.midX, y: screen.frame.midY,
+                                   width: 0, height: 0),
+             dockFrame: .zero, summonedByKeyboard: true)
     }
 
     func show(app: NSRunningApplication, windows: [WindowSnapshot],
@@ -169,7 +173,12 @@ final class PreviewPanel {
         // under-estimated a row and let wide panels run off the screen.
         let perCard = vertical ? (thumb + 44) : (thumb * 1.6 + 10)
         let estimated = CGFloat(windows.count) * perCard + 60
-        let axisRoom = (vertical ? visible.height : visible.width) - 60
+        // Centred panels must fit the safe area (notch excluded), not merely
+        // the visible frame, or a tall one is clamped back under the notch.
+        let insets = screen.safeAreaInsets
+        let safeHeight = visible.height - insets.top - insets.bottom
+        let axisRoom = (vertical ? (summonedByKeyboard ? safeHeight : visible.height)
+                                 : visible.width) - 60
         let scrollCap: CGFloat? = estimated > axisRoom ? axisRoom : nil
 
         let content = PreviewStrip(
@@ -260,8 +269,11 @@ final class PreviewPanel {
         // for a new app, a fresh appearance, or when the old anchor would put
         // the panel off-screen.
         var origin: CGPoint
-        if wasVisible, sameApp, let anchored = anchoredOrigin,
-           screen.visibleFrame.contains(CGRect(origin: anchored, size: size).insetBy(dx: 4, dy: 4)) {
+        if summonedByKeyboard {
+            origin = centeredOrigin(size: size, on: screen)
+            anchoredOrigin = origin
+        } else if wasVisible, sameApp, let anchored = anchoredOrigin,
+                  screen.visibleFrame.contains(CGRect(origin: anchored, size: size).insetBy(dx: 4, dy: 4)) {
             origin = anchored
         } else {
             origin = position(size: size, iconFrame: iconFrame,
@@ -445,6 +457,27 @@ final class PreviewPanel {
                 recency: Recency.shared.windowIDs)
             self.update(app: app, windows: windows, nearIconFrame: iconFrame)
         }
+    }
+
+    /// Genuinely centred placement, for the keyboard route.
+    ///
+    /// Uses `visibleFrame` (menu bar excluded) further inset by the screen's
+    /// safe-area insets, which is what carves out the notch on a MacBook Pro.
+    /// `visibleFrame` alone is not enough: a panel taller than the remaining
+    /// space still clamps to the top edge and slides under the notch, so the
+    /// height is capped to the safe region before centring.
+    private func centeredOrigin(size: CGSize, on screen: NSScreen) -> CGPoint {
+        var safe = screen.visibleFrame
+        let insets = screen.safeAreaInsets
+        safe = CGRect(x: safe.minX + insets.left,
+                      y: safe.minY + insets.bottom,
+                      width: safe.width - insets.left - insets.right,
+                      height: safe.height - insets.top - insets.bottom)
+
+        let width = min(size.width, safe.width - 16)
+        let height = min(size.height, safe.height - 16)
+        return CGPoint(x: safe.midX - width / 2,
+                       y: safe.midY - height / 2)
     }
 
     /// Place the strip adjacent to the icon, clear of the Dock, clamped to
