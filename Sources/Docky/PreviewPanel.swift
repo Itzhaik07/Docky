@@ -56,6 +56,10 @@ final class PreviewPanel {
     /// still using.
     private var anchoredOrigin: CGPoint?
 
+    private let peek = PeekWindow()
+    private var peekTimer: Timer?
+    private var peekCandidate: CGWindowID = 0
+
     /// Suppresses dismissal briefly after an in-panel action, so the resize
     /// that follows can't be read as "the pointer left".
     private var interactionGraceUntil: Date = .distantPast
@@ -123,6 +127,9 @@ final class PreviewPanel {
             blurred: Preferences.shared.isBlurred(app),
             tint: AppTint.color(for: app),
             thumbnail: { HandleTable.shared.image(for: $0) },
+            onCardHover: { [weak self] id, hovering in
+                self?.cardHover(id, hovering: hovering, app: app, windows: windows)
+            },
             onQuit: { [weak self] in app.terminate(); self?.hide() },
             onHide: { [weak self] in app.hide(); self?.hide() },
             onNewWindow: { [weak self] in
@@ -261,6 +268,10 @@ final class PreviewPanel {
     }
 
     func hide() {
+        peekTimer?.invalidate()
+        peekTimer = nil
+        peekCandidate = 0
+        peek.hide()
         panel?.orderOut(nil)
         shownPID = 0
         anchoredOrigin = nil
@@ -269,6 +280,39 @@ final class PreviewPanel {
         dismissTimer?.invalidate()
         dismissTimer = nil
         pointerMisses = 0
+    }
+
+    /// Dwell on a card → peek. Leaving any card cancels immediately, so the
+    /// peek only ever appears for the thing you're actually looking at.
+    private func cardHover(_ id: CGWindowID, hovering: Bool,
+                           app: NSRunningApplication, windows: [WindowSnapshot]) {
+        peekTimer?.invalidate()
+        peekTimer = nil
+
+        guard hovering, Preferences.shared.peekEnabled else {
+            if !hovering, peek.shownWindowID == id { peek.hide() }
+            return
+        }
+        peekCandidate = id
+        peekTimer = Timer.scheduledTimer(
+            withTimeInterval: Preferences.shared.peekDelay, repeats: false
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.peekCandidate == id,
+                      let panel = self.panel, panel.isVisible,
+                      let window = windows.first(where: { $0.id == id }),
+                      let screen = NSScreen.screens.first(where: {
+                          $0.frame.intersects(panel.frame)
+                      }) ?? NSScreen.main
+                else { return }
+                self.peek.show(window,
+                               title: window.title,
+                               blurred: Preferences.shared.isBlurred(app),
+                               avoiding: panel.frame,
+                               on: screen)
+                Feedback.shared.step()
+            }
+        }
     }
 
     private func refreshSoon(app: NSRunningApplication, iconFrame: CGRect) {
@@ -318,6 +362,7 @@ struct PreviewStrip: View {
     let blurred: Bool
     let tint: Color
     let thumbnail: (CGWindowID) -> CGImage?
+    let onCardHover: (CGWindowID, Bool) -> Void
     let onQuit: () -> Void
     let onHide: () -> Void
     let onNewWindow: () -> Void
@@ -404,6 +449,7 @@ struct PreviewStrip: View {
             thumbHeight: thumbHeight,
             blurred: blurred,
             tint: tint,
+            onHover: onCardHover,
             onSelect: onSelect,
             onClose: onClose,
             onMinimize: onMinimize)
@@ -416,6 +462,7 @@ private struct WindowCard: View {
     let thumbHeight: CGFloat
     let blurred: Bool
     let tint: Color
+    let onHover: (CGWindowID, Bool) -> Void
     let onSelect: (CGWindowID) -> Void
     let onClose: (CGWindowID) -> Void
     let onMinimize: (CGWindowID) -> Void
@@ -484,7 +531,10 @@ private struct WindowCard: View {
             }
         }
         .contentShape(Rectangle())
-        .onHover { hovering = $0 }
+        .onHover { value in
+            hovering = value
+            onHover(window.id, value)
+        }
         .onTapGesture { onSelect(window.id) }
     }
 }

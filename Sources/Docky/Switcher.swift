@@ -150,11 +150,18 @@ final class Switcher {
     // MARK: - Lifecycle
 
     /// Collect entries for `apps` from the store's cache, in order.
+    ///
+    /// Apps come in MRU order; within each app, windows are ordered by their
+    /// own recency, so the toggle returns to the exact window you left rather
+    /// than whichever one the accessibility API happened to list first.
     private func collectEntries(for apps: [NSRunningApplication]) async -> [Entry] {
         var collected: [Entry] = []
         for app in apps {
             let cached = await WindowStore.shared.cached(for: app.processIdentifier)
-            for snapshot in cached {
+            let ordered = cached.sorted {
+                Recency.shared.rank(of: $0.id) < Recency.shared.rank(of: $1.id)
+            }
+            for snapshot in ordered {
                 collected.append(Entry(snapshot: snapshot, app: app))
             }
         }

@@ -72,8 +72,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         dockWatcher.start()
 
-        // Touch Recency so it seeds and starts observing before first use.
-        _ = Recency.shared
+        // Touch Recency so it seeds and starts observing before first use,
+        // and begin tracking which window is focused (not just which app).
+        Recency.shared.startTrackingFocusedWindow()
 
         // Live cache maintenance: apps tell us when their windows change.
         WindowObservers.shared.start()

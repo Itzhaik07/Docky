@@ -38,6 +38,17 @@ struct PreviewsTab: View {
                         }
                     }
                 }
+                Toggle("Peek on hover", isOn: $prefs.peekEnabled)
+                if prefs.peekEnabled {
+                    LabeledContent("Peek after") {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Slider(value: $prefs.peekDelay, in: 0.2...1.5)
+                            Text(String(format: "%.1f seconds hovering a thumbnail", prefs.peekDelay))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
                 LabeledContent("Hide delay") {
                     VStack(alignment: .leading, spacing: 2) {
                         Slider(value: $prefs.hideDelay, in: 0.15...1.5)

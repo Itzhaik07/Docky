@@ -65,6 +65,12 @@ public final class Preferences {
     /// Animate the preview panel in from the Dock icon.
     public var animatePanel: Bool = true { didSet { save("animatePanel", animatePanel) } }
 
+    /// Linger on a card and it blooms to a large, readable preview.
+    public var peekEnabled: Bool = true { didSet { save("peekEnabled", peekEnabled) } }
+
+    /// How long to linger before peeking, in seconds.
+    public var peekDelay: Double = 0.6 { didSet { save("peekDelay", peekDelay) } }
+
     // MARK: - Privacy
 
     /// Bundle identifiers whose thumbnails are blurred everywhere.
@@ -109,6 +115,8 @@ public final class Preferences {
             stickySwitcher = defaults.bool(forKey: "stickySwitcher")
             typeToFilter = defaults.bool(forKey: "typeToFilter")
             animatePanel = defaults.bool(forKey: "animatePanel")
+            peekEnabled = defaults.bool(forKey: "peekEnabled")
+            peekDelay = defaults.double(forKey: "peekDelay")
             blurredBundleIDs = defaults.stringArray(forKey: "blurredBundleIDs") ?? []
         }
 
@@ -117,6 +125,7 @@ public final class Preferences {
         if hideDelay < 0.15 || hideDelay > 2.0 { hideDelay = 0.3 }
         if !["option", "control"].contains(switcherModifier) { switcherModifier = "option" }
         if !["auto", "horizontal", "vertical"].contains(previewLayout) { previewLayout = "auto" }
+        if peekDelay < 0.2 || peekDelay > 2.0 { peekDelay = 0.6 }
     }
 
     private func save(_ key: String, _ value: Any) {
@@ -138,12 +147,14 @@ public final class Preferences {
         stickySwitcher = false
         typeToFilter = true
         animatePanel = true
+        peekEnabled = true
+        peekDelay = 0.6
         blurredBundleIDs = []
         loading = false
         for key in ["previewsEnabled", "thumbnailSize", "hideDelay",
                     "switcherEnabled", "switcherModifier", "appCycleEnabled", "previewLayout",
                     "hapticFeedback", "soundFeedback", "stickySwitcher", "typeToFilter",
-                    "animatePanel", "blurredBundleIDs"] {
+                    "animatePanel", "blurredBundleIDs", "peekEnabled", "peekDelay"] {
             defaults.removeObject(forKey: key)
         }
     }
