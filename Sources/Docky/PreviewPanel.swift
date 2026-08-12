@@ -50,6 +50,22 @@ final class PreviewPanel {
     private var dismissTimer: Timer?
     private var pointerMisses = 0
 
+    /// Origin held steady while a panel stays up for one app. Recomputing it
+    /// on every content change made the panel shift and shrink out from under
+    /// the pointer — so minimizing a window dismissed the panel you were
+    /// still using.
+    private var anchoredOrigin: CGPoint?
+
+    /// Suppresses dismissal briefly after an in-panel action, so the resize
+    /// that follows can't be read as "the pointer left".
+    private var interactionGraceUntil: Date = .distantPast
+
+    /// Call when the user acts inside the panel.
+    private func noteInteraction() {
+        interactionGraceUntil = Date().addingTimeInterval(1.0)
+        pointerMisses = 0
+    }
+
     /// Fired when the pointer-poll dismisses the panel, so the owner can
     /// invalidate any in-flight refresh that would otherwise resurrect it.
     var onAutoDismiss: (() -> Void)?
@@ -73,6 +89,7 @@ final class PreviewPanel {
 
     func show(app: NSRunningApplication, windows: [WindowSnapshot],
               nearIconFrame iconFrame: CGRect) {
+        let sameApp = shownPID == app.processIdentifier && (panel?.isVisible ?? false)
         shownPID = app.processIdentifier
 
         let screen = NSScreen.screens.first { $0.frame.intersects(iconFrame) }
@@ -120,12 +137,16 @@ final class PreviewPanel {
                 self?.hide()
             },
             onClose: { [weak self] id in
+                self?.noteInteraction()
+                Feedback.shared.commit()
                 WindowActions.close(id)
                 // The AX close lands asynchronously in the target app;
                 // refresh shortly after so the card disappears.
                 self?.refreshSoon(app: app, iconFrame: iconFrame)
             },
             onMinimize: { [weak self] id in
+                self?.noteInteraction()
+                Feedback.shared.commit()
                 WindowActions.minimize(id)
                 self?.refreshSoon(app: app, iconFrame: iconFrame)
             })
@@ -157,8 +178,19 @@ final class PreviewPanel {
         }
 
         let size = hosting?.fittingSize ?? panel.contentView?.fittingSize ?? .zero
-        let origin = position(size: size, iconFrame: iconFrame, side: side, on: screen)
         let wasVisible = panel.isVisible
+
+        // Keep the anchor while the same app's panel stays up; only recompute
+        // for a new app, a fresh appearance, or when the old anchor would put
+        // the panel off-screen.
+        var origin: CGPoint
+        if wasVisible, sameApp, let anchored = anchoredOrigin,
+           screen.visibleFrame.contains(CGRect(origin: anchored, size: size).insetBy(dx: 4, dy: 4)) {
+            origin = anchored
+        } else {
+            origin = position(size: size, iconFrame: iconFrame, side: side, on: screen)
+            anchoredOrigin = origin
+        }
         panel.setFrame(CGRect(origin: origin, size: size), display: true)
 
         // Bloom: fade the panel in on first appearance, honouring the
@@ -199,6 +231,7 @@ final class PreviewPanel {
 
     private func checkPointer() {
         guard let panel, panel.isVisible else { return }
+        guard Date() >= interactionGraceUntil else { pointerMisses = 0; return }
         let mouse = NSEvent.mouseLocation
         // Inset generously: the corridor between icon and panel must not
         // count as "outside" while the pointer travels it.
@@ -230,6 +263,9 @@ final class PreviewPanel {
     func hide() {
         panel?.orderOut(nil)
         shownPID = 0
+        anchoredOrigin = nil
+        interactionGraceUntil = .distantPast
+        scrollSelection = 0
         dismissTimer?.invalidate()
         dismissTimer = nil
         pointerMisses = 0
