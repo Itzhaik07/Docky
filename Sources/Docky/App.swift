@@ -69,6 +69,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        // Never leave the user's Dock pinned because we quit mid-hover.
+        DockKeeper.shared.restoreNow()
+    }
+
     private func startWatching() {
         dockWatcher.onHoverChange = { [weak self] item in
             self?.hoverChanged(item)

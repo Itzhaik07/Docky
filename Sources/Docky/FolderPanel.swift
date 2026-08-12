@@ -104,10 +104,12 @@ final class FolderPanel {
         panel.orderFrontRegardless()
 
         self.iconFrame = iconFrame
+        DockKeeper.shared.keepRevealed()
         startDismissWatch()
     }
 
     func hide() {
+        DockKeeper.shared.release()
         panel?.orderOut(nil)
         shownURL = nil
         dismissTimer?.invalidate()

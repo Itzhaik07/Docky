@@ -243,6 +243,7 @@ final class PreviewPanel {
         self.shownApp = app
         if !dockFrame.isEmpty { self.shownDockFrame = dockFrame }
         self.iconFrame = iconFrame
+        DockKeeper.shared.keepRevealed()
         startDismissWatch()
     }
 
@@ -295,6 +296,7 @@ final class PreviewPanel {
     }
 
     func hide() {
+        DockKeeper.shared.release()
         lastHoveredCard = 0
         peekTimer?.invalidate()
         peekTimer = nil
