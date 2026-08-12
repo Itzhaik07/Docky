@@ -296,8 +296,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                   // hid the very window the user just asked to see, which is
                   // why showing an app took two clicks.
                   !app.isHidden,
-                  NSWorkspace.shared.frontmostApplication?.processIdentifier
-                      == app.processIdentifier,
+                  // What was frontmost BEFORE this click. macOS activates on
+                  // mouse-down, so reading frontmostApplication here would
+                  // report the app you are switching TO as already frontmost
+                  // and promptly hide it — the two-clicks-to-show bug.
+                  Recency.shared.frontmostPID(before: 0.4) == app.processIdentifier,
                   // It must also have something visible to hide. With every
                   // window minimized, the click is a restore.
                   hasVisibleWindow(app),

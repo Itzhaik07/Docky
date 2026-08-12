@@ -81,7 +81,7 @@ struct PreviewsTab: View {
                 Toggle("Clicking the active app's Dock icon hides it",
                        isOn: $prefs.clickDockIconToHide)
             } footer: {
-                Text("Only when that app is already frontmost — the one case where clicking its icon otherwise does nothing. The click itself is never intercepted.")
+                Text("Only when that app was already frontmost and has a visible window — the one case where clicking its icon otherwise does nothing. The click itself is never intercepted. Off by default: this gesture has to infer intent from the Dock's own timing, and can misfire.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 

@@ -89,7 +89,7 @@ public final class Preferences {
     public var clickRaisesApp: Bool = false { didSet { save("clickRaisesApp", clickRaisesApp) } }
 
     /// Clicking the Dock icon of the app that's already frontmost hides it.
-    public var clickDockIconToHide: Bool = true {
+    public var clickDockIconToHide: Bool = false {
         didSet { save("clickDockIconToHide", clickDockIconToHide) }
     }
 
@@ -218,7 +218,7 @@ public final class Preferences {
         showMenuBarIcon = bool("showMenuBarIcon", true)
         excludedBundleIDs = defaults.stringArray(forKey: "excludedBundleIDs") ?? []
         showDockBadges = bool("showDockBadges", false)
-        clickDockIconToHide = bool("clickDockIconToHide", true)
+        clickDockIconToHide = bool("clickDockIconToHide", false)
         previewHotkeyEnabled = bool("previewHotkeyEnabled", true)
         appLayouts = (defaults.dictionary(forKey: "appLayouts") as? [String: String]) ?? [:]
         panelOpacity = number("panelOpacity", 1.0)
@@ -282,7 +282,7 @@ public final class Preferences {
         includeMinimized = true
         clickRaisesApp = false
         showDockBadges = false
-        clickDockIconToHide = true
+        clickDockIconToHide = false
         previewHotkeyEnabled = true
         appLayouts = [:]
         switcherEnabled = true

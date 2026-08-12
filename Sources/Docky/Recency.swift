@@ -51,7 +51,31 @@ final class Recency {
         }
     }
 
+    /// Which app was frontmost *before* the most recent activation, and when
+    /// that activation happened.
+    ///
+    /// Sampling `frontmostApplication` during a Dock click is useless: macOS
+    /// activates the clicked app on mouse-DOWN, so by the time anything can
+    /// look, the app you are switching TO already appears to have been
+    /// frontmost all along. Keeping the previous value plus a timestamp lets
+    /// a caller ask what was true a moment ago.
+    private(set) var previousFrontmostPID: pid_t = 0
+    private(set) var lastActivation: Date = .distantPast
+
+    /// The app that was frontmost `within` seconds ago — i.e. before a click
+    /// that may have just changed it.
+    func frontmostPID(before within: TimeInterval) -> pid_t {
+        if Date().timeIntervalSince(lastActivation) < within {
+            return previousFrontmostPID
+        }
+        return NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+    }
+
     private func touch(_ pid: pid_t) {
+        if pids.first != pid {
+            previousFrontmostPID = pids.first ?? 0
+            lastActivation = Date()
+        }
         pids.removeAll { $0 == pid }
         pids.insert(pid, at: 0)
         noteFocusedWindow()
