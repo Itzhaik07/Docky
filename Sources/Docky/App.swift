@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hideWorkItem: DispatchWorkItem?
     private var permissionTimer: Timer?
     private var hoverGeneration = 0
+    private var lastHoverPID: pid_t = 0
     private var settingsWindow: NSWindow?
     private let welcome = WelcomeWindow()
     private let prefs = Preferences.shared
@@ -199,6 +200,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hideWorkItem = nil
 
         guard let item, let app = item.runningApp else {
+            lastHoverPID = 0
             hoverGeneration += 1
             // Small grace period so the pointer can travel from icon to panel
             // without the panel vanishing en route.
@@ -208,6 +210,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             hideWorkItem = work
             DispatchQueue.main.asyncAfter(deadline: .now() + previewPanel.hideDelay, execute: work)
             return
+        }
+
+        // A detent as the hover crosses onto a new app's icon — the finger
+        // is on the trackpad (it's moving the pointer), so this is always felt.
+        if app.processIdentifier != lastHoverPID {
+            lastHoverPID = app.processIdentifier
+            Feedback.shared.glide()
         }
 
         // Read-then-refresh: show whatever the store has instantly (stale

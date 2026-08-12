@@ -65,6 +65,7 @@ final class PreviewPanel {
     private let peek = PeekWindow()
     private var peekTimer: Timer?
     private var peekCandidate: CGWindowID = 0
+    private var lastHoveredCard: CGWindowID = 0
 
     /// Suppresses dismissal briefly after an in-panel action, so the resize
     /// that follows can't be read as "the pointer left".
@@ -294,6 +295,7 @@ final class PreviewPanel {
     }
 
     func hide() {
+        lastHoveredCard = 0
         peekTimer?.invalidate()
         peekTimer = nil
         peekCandidate = 0
@@ -314,6 +316,12 @@ final class PreviewPanel {
                            app: NSRunningApplication, windows: [WindowSnapshot]) {
         peekTimer?.invalidate()
         peekTimer = nil
+
+        // A soft tick as the pointer crosses onto a card.
+        if hovering, id != lastHoveredCard {
+            lastHoveredCard = id
+            Feedback.shared.glide()
+        }
 
         guard hovering, Preferences.shared.peekEnabled else {
             if !hovering, peek.shownWindowID == id { peek.hide() }

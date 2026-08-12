@@ -45,6 +45,16 @@ final class Feedback {
         }
     }
 
+    /// Pointer gliding across Dock icons or preview cards. The one context
+    /// where haptics are guaranteed to be felt — the finger is on the pad,
+    /// because it's what's moving the pointer. Soft, so sliding along the
+    /// whole Dock feels like detents rather than a drumroll.
+    func glide() {
+        if hapticsEnabled, TrackpadHaptics.systemHapticsEnabled {
+            haptics?.tap(.soft)
+        }
+    }
+
     /// One step through the switcher, or one card hovered.
     ///
     /// Strengths run one notch firmer than feels obvious in testing, because
