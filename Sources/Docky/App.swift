@@ -25,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var permissionTimer: Timer?
     private var hoverGeneration = 0
     private var settingsWindow: NSWindow?
+    private let welcome = WelcomeWindow()
     private let prefs = Preferences.shared
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -35,14 +36,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // message, which would otherwise run at the system's ~6 s default.
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.0)
 
-        // Accessibility is required to read the Dock's AX tree. This prompts
-        // on first run; the grant sticks because our signing identity is stable.
-        let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-        let trusted = AXIsProcessTrustedWithOptions(options)
-        if !trusted {
-            NSLog("[Docky] waiting for Accessibility grant")
-            // Poll until granted, then attach. (No notification exists for this.)
-            permissionTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+        // A menu bar app with no window has no way to explain itself. Show
+        // the walkthrough on first run, and again whenever a permission is
+        // missing — a revoked permission looks identical to a broken app.
+        let ready = AXIsProcessTrusted() && CGPreflightScreenCaptureAccess()
+        if !prefs.hasSeenWelcome || !ready {
+            // Fire the system Accessibility prompt too; if it's already been
+            // answered macOS stays silent and the walkthrough carries it.
+            _ = AXIsProcessTrustedWithOptions(
+                ["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+            welcome.show()
+        }
+
+        if AXIsProcessTrusted() {
+            startWatching()
+        } else {
+            // Poll until granted, then attach. (No notification exists.)
+            permissionTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self, AXIsProcessTrusted() else { return }
                     self.permissionTimer?.invalidate()
@@ -50,14 +60,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self.startWatching()
                 }
             }
-        } else {
-            startWatching()
-        }
-
-        // Screen Recording is needed for real thumbnails. Trigger the system
-        // prompt once; without it previews show placeholders, not nothing.
-        if !CGPreflightScreenCaptureAccess() {
-            CGRequestScreenCaptureAccess()
         }
     }
 
@@ -184,6 +186,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow?.makeKeyAndOrderFront(nil)
     }
 
+    @objc private func openWelcome() {
+        welcome.show()
+    }
+
     private func hoverChanged(_ item: DockWatcher.HoveredItem?) {
         hideWorkItem?.cancel()
         hideWorkItem = nil
@@ -302,6 +308,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                   keyEquivalent: ",")
         settings.target = self
         menu.addItem(settings)
+
+        let help = NSMenuItem(title: "Welcome & Permissions…",
+                              action: #selector(openWelcome), keyEquivalent: "")
+        help.target = self
+        menu.addItem(help)
         menu.addItem(.separator())
 
         let quit = NSMenuItem(title: "Quit Docky",

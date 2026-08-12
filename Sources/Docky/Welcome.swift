@@ -1,0 +1,197 @@
+import AppKit
+import SwiftUI
+
+/// First-run welcome and permission walkthrough.
+///
+/// This is the whole first impression. Docky is a menu bar app with no window
+/// and no Dock icon — without this, a new user launches it, sees nothing
+/// happen, and concludes it's broken. Two permissions stand between install
+/// and delight, and neither is self-evident.
+///
+/// It reappears whenever a required permission is missing, because a revoked
+/// permission produces exactly the same "nothing happens" symptom.
+@MainActor
+final class WelcomeWindow {
+
+    private var window: NSWindow?
+    private var pollTimer: Timer?
+
+    var onFinished: (() -> Void)?
+
+    func show() {
+        if window == nil {
+            let view = WelcomeView(
+                onOpenAccessibility: {
+                    NSWorkspace.shared.open(URL(string:
+                        "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+                },
+                onOpenScreenRecording: {
+                    // Trigger the system prompt first; if it's already been
+                    // answered macOS stays silent, so open Settings too.
+                    if !CGPreflightScreenCaptureAccess() {
+                        CGRequestScreenCaptureAccess()
+                    }
+                    NSWorkspace.shared.open(URL(string:
+                        "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
+                },
+                onDone: { [weak self] in
+                    Preferences.shared.hasSeenWelcome = true
+                    self?.close()
+                })
+
+            let hosting = NSHostingController(rootView: view)
+            let window = NSWindow(contentViewController: hosting)
+            window.title = "Welcome to Docky"
+            window.styleMask = [.titled, .closable, .fullSizeContentView]
+            window.titlebarAppearsTransparent = true
+            window.isMovableByWindowBackground = true
+            window.isReleasedWhenClosed = false
+            window.setContentSize(NSSize(width: 460, height: 560))
+            window.center()
+            self.window = window
+        }
+
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+
+        // Permissions are granted in another process; there's no notification,
+        // so poll while the window is up to reflect them live.
+        pollTimer?.invalidate()
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let window = self?.window, window.isVisible else { return }
+                // Re-assigning the root view re-reads permission state.
+                if let hosting = window.contentViewController as? NSHostingController<WelcomeView> {
+                    hosting.rootView.refreshToken = UUID()
+                }
+            }
+        }
+    }
+
+    func close() {
+        pollTimer?.invalidate()
+        pollTimer = nil
+        window?.orderOut(nil)
+        onFinished?()
+    }
+}
+
+// MARK: - View
+
+struct WelcomeView: View {
+    let onOpenAccessibility: () -> Void
+    let onOpenScreenRecording: () -> Void
+    let onDone: () -> Void
+
+    /// Bumped by the poll timer to force a re-read of permission state.
+    var refreshToken = UUID()
+
+    private var accessibility: Bool { AXIsProcessTrusted() }
+    private var screenRecording: Bool { CGPreflightScreenCaptureAccess() }
+    private var ready: Bool { accessibility && screenRecording }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider()
+            VStack(alignment: .leading, spacing: 14) {
+                PermissionRow(
+                    title: "Accessibility",
+                    detail: "Lets Docky see which Dock icon you're hovering and list each app's windows.",
+                    granted: accessibility,
+                    action: onOpenAccessibility)
+
+                PermissionRow(
+                    title: "Screen Recording",
+                    detail: "Captures the window thumbnails. Without it you'll see placeholders instead of previews.",
+                    granted: screenRecording,
+                    action: onOpenScreenRecording)
+
+                Label("Nothing leaves your Mac. Docky has no network code at all.",
+                      systemImage: "lock.fill")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 2)
+            }
+            .padding(20)
+
+            Spacer(minLength: 0)
+            Divider()
+            footer
+        }
+    }
+
+    private var header: some View {
+        VStack(spacing: 10) {
+            if let icon = NSImage(named: "AppIcon") ?? NSApp.applicationIconImage {
+                Image(nsImage: icon)
+                    .resizable()
+                    .frame(width: 72, height: 72)
+            }
+            Text("Docky")
+                .font(.system(size: 22, weight: .semibold))
+            Text("Hover a Dock icon to see that app's windows.\nHold ⌥ and press Tab to switch between them.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 28)
+        .padding(.bottom, 22)
+        .padding(.horizontal, 24)
+    }
+
+    private var footer: some View {
+        HStack {
+            if ready {
+                Label("All set", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                    .font(.callout)
+            } else {
+                Text("Grant both to get started")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button(ready ? "Start using Docky" : "Continue anyway", action: onDone)
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent)
+        }
+        .padding(16)
+    }
+}
+
+private struct PermissionRow: View {
+    let title: String
+    let detail: String
+    let granted: Bool
+    let action: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: granted ? "checkmark.circle.fill" : "circle.dashed")
+                .font(.system(size: 18))
+                .foregroundStyle(granted ? .green : .secondary)
+                .frame(width: 22)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.system(size: 13, weight: .semibold))
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 8)
+
+            if !granted {
+                Button("Open…", action: action)
+                    .controlSize(.small)
+            }
+        }
+        .padding(12)
+        .background(.quaternary.opacity(granted ? 0.25 : 0.5),
+                    in: RoundedRectangle(cornerRadius: 10))
+    }
+}

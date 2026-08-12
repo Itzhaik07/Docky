@@ -34,17 +34,21 @@ final class PreviewPanel {
     private var shownWindows: [WindowSnapshot] = []
     private var shownApp: NSRunningApplication?
 
-    /// Scroll over the panel to walk the list; a step focuses nothing, it
-    /// just moves a highlight, so it stays a glance rather than a commitment.
-    private var scrollSelection = 0
+    /// Scrolling over the panel walks a highlight through the windows. It
+    /// deliberately does NOT focus as it goes — raising a window per scroll
+    /// notch would yank focus around while you are merely browsing. Click, or
+    /// scroll to a card and click it, to commit.
+    private var scrollSelection = -1
 
     private func stepSelection(_ direction: Int) {
         guard !shownWindows.isEmpty else { return }
-        scrollSelection = ((scrollSelection + direction) % shownWindows.count
-                           + shownWindows.count) % shownWindows.count
+        let count = shownWindows.count
+        let start = scrollSelection < 0 ? 0 : scrollSelection + direction
+        scrollSelection = ((start % count) + count) % count
         Feedback.shared.step()
+        // Re-render with the new highlight; no focus change.
         if let app = shownApp {
-            WindowActions.focus(shownWindows[scrollSelection].id, app: app)
+            show(app: app, windows: shownWindows, nearIconFrame: iconFrame)
         }
     }
     private var dismissTimer: Timer?
@@ -94,6 +98,7 @@ final class PreviewPanel {
     func show(app: NSRunningApplication, windows: [WindowSnapshot],
               nearIconFrame iconFrame: CGRect) {
         let sameApp = shownPID == app.processIdentifier && (panel?.isVisible ?? false)
+        if !sameApp { scrollSelection = -1 }
         shownPID = app.processIdentifier
 
         let screen = NSScreen.screens.first { $0.frame.intersects(iconFrame) }
@@ -126,6 +131,8 @@ final class PreviewPanel {
             windows: windows,
             blurred: Preferences.shared.isBlurred(app),
             tint: AppTint.color(for: app),
+            highlighted: scrollSelection >= 0 && scrollSelection < windows.count
+                ? windows[scrollSelection].id : nil,
             thumbnail: { HandleTable.shared.image(for: $0) },
             onCardHover: { [weak self] id, hovering in
                 self?.cardHover(id, hovering: hovering, app: app, windows: windows)
@@ -361,6 +368,7 @@ struct PreviewStrip: View {
     let windows: [WindowSnapshot]
     let blurred: Bool
     let tint: Color
+    let highlighted: CGWindowID?
     let thumbnail: (CGWindowID) -> CGImage?
     let onCardHover: (CGWindowID, Bool) -> Void
     let onQuit: () -> Void
@@ -449,6 +457,7 @@ struct PreviewStrip: View {
             thumbHeight: thumbHeight,
             blurred: blurred,
             tint: tint,
+            highlighted: highlighted == window.id,
             onHover: onCardHover,
             onSelect: onSelect,
             onClose: onClose,
@@ -462,6 +471,7 @@ private struct WindowCard: View {
     let thumbHeight: CGFloat
     let blurred: Bool
     let tint: Color
+    let highlighted: Bool
     let onHover: (CGWindowID, Bool) -> Void
     let onSelect: (CGWindowID) -> Void
     let onClose: (CGWindowID) -> Void
@@ -495,7 +505,8 @@ private struct WindowCard: View {
                 .opacity(window.isMinimized ? 0.55 : 1.0)
                 .overlay(
                     RoundedRectangle(cornerRadius: 6)
-                        .strokeBorder(hovering ? tint : .clear, lineWidth: 2))
+                        .strokeBorder(hovering || highlighted ? tint : .clear,
+                                      lineWidth: highlighted ? 3 : 2))
 
                 // Traffic lights, shown on hover. They coexist with the
                 // minimized state — DockDoor replaces them with a status

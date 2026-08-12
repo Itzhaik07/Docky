@@ -47,6 +47,11 @@ public final class Preferences {
 
     public var launchAtLogin: Bool = false { didSet { save("launchAtLogin", launchAtLogin) } }
 
+    /// Whether the welcome walkthrough has been completed. Kept out of
+    /// resetToDefaults on purpose — resetting your settings shouldn't
+    /// re-introduce you to the app.
+    public var hasSeenWelcome: Bool = false { didSet { save("hasSeenWelcome", hasSeenWelcome) } }
+
     // MARK: - Feel
 
     /// A haptic tap on each switcher step — the trick borrowed from Scrolly.
@@ -110,6 +115,7 @@ public final class Preferences {
             switcherModifier = defaults.string(forKey: "switcherModifier") ?? "option"
             appCycleEnabled = defaults.bool(forKey: "appCycleEnabled")
             launchAtLogin = defaults.bool(forKey: "launchAtLogin")
+            hasSeenWelcome = defaults.bool(forKey: "hasSeenWelcome")
             hapticFeedback = defaults.bool(forKey: "hapticFeedback")
             soundFeedback = defaults.bool(forKey: "soundFeedback")
             stickySwitcher = defaults.bool(forKey: "stickySwitcher")
