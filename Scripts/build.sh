@@ -20,8 +20,8 @@ cd "$(dirname "$0")/.."
 
 APP_NAME="Docky"
 BUNDLE_ID="com.itzhaik07.docky"
-VERSION="0.2.1"
-BUILD_NUMBER="3"
+VERSION="0.2.2"
+BUILD_NUMBER="4"
 CONFIG="release"
 OUT="build"
 APP="$OUT/$APP_NAME.app"
@@ -96,7 +96,8 @@ if [ "$INSTALL" = "1" ]; then
   pkill -x "$APP_NAME" 2>/dev/null || true
   rm -rf "/Applications/$APP_NAME.app"
   cp -R "$APP" "/Applications/$APP_NAME.app"
-  open "/Applications/$APP_NAME.app"
+  # -g: never pull focus from whatever is in front.
+  open -g "/Applications/$APP_NAME.app"
   echo "    launched from /Applications"
 elif [ "$RUN" = "1" ]; then
   pkill -x "$APP_NAME" 2>/dev/null || true

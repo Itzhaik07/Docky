@@ -332,11 +332,15 @@ final class PreviewPanel {
         } else {
             origin = position(size: size, iconFrame: iconFrame,
                               dockFrame: dockFrame.isEmpty ? shownDockFrame : dockFrame,
-                              side: side, on: screen)
+                              side: side, on: screen, title: app.localizedName ?? "")
             anchoredOrigin = origin
         }
         #if DEBUG
-        if DebugRender.isActive { interactionGraceUntil = .distantFuture; origin = DebugRender.offscreen }
+        if DebugRender.isActive { 
+            interactionGraceUntil = .distantFuture
+            if !DebugRender.onscreen { origin = DebugRender.offscreen }
+            print("panel at", CGRect(origin: origin, size: size))
+        }
         #endif
         panel.setFrame(CGRect(origin: origin, size: size), display: true)
 
@@ -481,6 +485,12 @@ final class PreviewPanel {
         }
     }
 
+    /// Lets the owner leave a panel up while the pointer is on its way to it.
+    var pointerIsNear: Bool {
+        guard let panel, panel.isVisible else { return false }
+        return DockLabel.pointerIsNear(icon: iconFrame, panel: panel.frame)
+    }
+
     private func checkPointer() {
         guard let panel, panel.isVisible else { return }
         guard Date() >= interactionGraceUntil else { pointerMisses = 0; return }
@@ -495,11 +505,7 @@ final class PreviewPanel {
             pointerMisses = 0
             return
         }
-        // Inset generously: the corridor between icon and panel must not
-        // count as "outside" while the pointer travels it.
-        let overPanel = panel.frame.insetBy(dx: -24, dy: -24).contains(mouse)
-        let overIcon = iconFrame.insetBy(dx: -16, dy: -16).contains(mouse)
-        if overPanel || overIcon {
+        if pointerIsNear {
             pointerMisses = 0
         } else {
             pointerMisses += 1
@@ -646,9 +652,10 @@ final class PreviewPanel {
     /// the visible frame (which macOS already defines as "not under the
     /// Dock" — the second line of defense).
     private func position(size: CGSize, iconFrame: CGRect, dockFrame: CGRect,
-                          side: DockSide, on screen: NSScreen) -> CGPoint {
+                          side: DockSide, on screen: NSScreen, title: String) -> CGPoint {
         let visible = screen.visibleFrame
-        let gap: CGFloat = 12
+        // Past the Dock's own name label, which appears right beside the icon.
+        let gap = DockLabel.clearance(for: title, besideSideDock: side != .bottom)
 
         // Clear the whole Dock, not just the icon. With auto-hide the Dock
         // may still be sliding out when we place the panel, so the icon sits

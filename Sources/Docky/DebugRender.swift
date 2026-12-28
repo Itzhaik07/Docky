@@ -43,7 +43,8 @@ enum DebugRender {
         }
         guard !windows.isEmpty else { return }
         let panel = PreviewPanel()
-        panel.show(app: app, windows: windows, nearIconFrame: CGRect(x: 0, y: 400, width: 60, height: 60))
+        panel.show(app: app, windows: windows, nearIconFrame: CGRect(x: 10, y: 733, width: 52, height: 52),
+                   dockFrame: CGRect(x: 6, y: 140, width: 83, height: 804))
         try? await Task.sleep(for: .milliseconds(900))
         let first = HandleTable.shared.box(for: windows[0].id).image
         save(panel.debugWindow, "\(bundleID)-panel")

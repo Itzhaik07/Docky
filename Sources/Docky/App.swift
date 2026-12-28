@@ -300,8 +300,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Small grace period so the pointer can travel from icon to panel
             // without the panel vanishing en route.
             let work = DispatchWorkItem { [weak self] in
-                self?.previewPanel.hide()
-                self?.folderPanel.hide()
+                guard let self else { return }
+                // On the way to the panel, or already in it: the panel's own
+                // pointer watch takes over from here.
+                if !self.previewPanel.pointerIsNear { self.previewPanel.hide() }
+                if !self.folderPanel.pointerIsNear { self.folderPanel.hide() }
             }
             hideWorkItem = work
             DispatchQueue.main.asyncAfter(deadline: .now() + previewPanel.hideDelay, execute: work)
