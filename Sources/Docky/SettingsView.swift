@@ -32,6 +32,8 @@ struct PreviewsTab: View {
                     Text("Title").tag("title")
                 }
                 Toggle("Include minimized windows", isOn: $prefs.includeMinimized)
+                Toggle("Include other desktops and full screen", isOn: $prefs.includeElsewhere)
+                Toggle("Live previews", isOn: $prefs.livePreviews)
                 Toggle("Show window titles", isOn: $prefs.showTitles)
                 Toggle("Number windows", isOn: $prefs.showNumbers)
             } header: {
@@ -59,11 +61,15 @@ struct PreviewsTab: View {
             Section {
                 Toggle("Peek on hover", isOn: $prefs.peekEnabled)
                 if prefs.peekEnabled {
+                    Picker("Show the window", selection: $prefs.peekStyle) {
+                        Text("Where it really is").tag("place")
+                        Text("Beside the previews").tag("side")
+                    }
                     slider("Peek after", value: $prefs.peekDelay, range: 0.2...1.5,
                            caption: String(format: "%.1fs hovering one thumbnail", prefs.peekDelay))
                 }
             } footer: {
-                Text("Peek blooms a large, readable preview of the window you linger on.")
+                Text("Linger on a preview to see the full window without switching to it.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             .disabled(!prefs.previewsEnabled)
@@ -72,7 +78,7 @@ struct PreviewsTab: View {
                 Toggle("Clicking a window also raises its app",
                        isOn: $prefs.clickRaisesApp)
             } footer: {
-                Text("Off: only that window comes forward. On: the app's other windows come with it. **Option-click** always opens a new window instead.")
+                Text("Off: only that window comes forward. On: the app's other windows come with it. **Option-click** always opens a new window instead. **Middle-click** closes a window, and **right-click** has more.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             .disabled(!prefs.previewsEnabled)

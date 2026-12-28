@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Observation
 
 /// Pure-data description of a window. `Sendable` by construction — no AX
 /// handles, no images, no live objects — so it crosses threads freely.
@@ -16,6 +17,18 @@ struct WindowSnapshot: Sendable, Identifiable {
     let title: String
     let frame: CGRect
     let isMinimized: Bool
+    /// Lives on another desktop, or in its own fullscreen space.
+    var isElsewhere = false
+    /// False when the app gave us no accessibility element for the window:
+    /// it can still be previewed and focused, but not closed or minimized.
+    var isControllable = true
+}
+
+@MainActor
+@Observable
+final class ThumbnailBox {
+    var image: CGImage?
+    init(image: CGImage?) { self.image = image }
 }
 
 /// Main-actor table of the live, non-Sendable things a snapshot may need
@@ -24,7 +37,8 @@ struct WindowSnapshot: Sendable, Identifiable {
 final class HandleTable {
     static let shared = HandleTable()
 
-    private var axElements: [CGWindowID: AXUIElement] = [:]
+    private(set) var handles: [CGWindowID: AXHandle] = [:]
+    private var boxes: [CGWindowID: ThumbnailBox] = [:]
     private let images = NSCache<NSNumber, CGImage>()
 
     private init() {
@@ -35,17 +49,36 @@ final class HandleTable {
         images.countLimit = 120
     }
 
-    func setElement(_ element: AXUIElement, for id: CGWindowID) {
-        axElements[id] = element
+    func setHandle(_ handle: AXHandle, for id: CGWindowID) {
+        handles[id] = handle
+    }
+
+    /// The observable thumbnail a visible card watches. Live captures land
+    /// here, so only that card redraws rather than the whole panel.
+    func box(for id: CGWindowID) -> ThumbnailBox {
+        if let box = boxes[id] { return box }
+        let box = ThumbnailBox(image: image(for: id))
+        boxes[id] = box
+        return box
+    }
+
+    /// Boxes hold images strongly, past the cache's budget, so they only
+    /// live as long as a panel is showing them.
+    func releaseBoxes(except keep: [CGWindowID] = []) {
+        for (id, box) in boxes where !keep.contains(id) {
+            box.image = nil
+            boxes[id] = nil
+        }
     }
 
     func element(for id: CGWindowID) -> AXUIElement? {
-        axElements[id]
+        handles[id]?.element
     }
 
     func setImage(_ image: CGImage, for id: CGWindowID) {
         images.setObject(image, forKey: NSNumber(value: id),
                          cost: image.bytesPerRow * image.height)
+        boxes[id]?.image = image
     }
 
     func image(for id: CGWindowID) -> CGImage? {
@@ -53,7 +86,7 @@ final class HandleTable {
     }
 
     func forget(_ id: CGWindowID) {
-        axElements.removeValue(forKey: id)
+        handles.removeValue(forKey: id)
         images.removeObject(forKey: NSNumber(value: id))
     }
 }
@@ -83,9 +116,10 @@ actor WindowStore {
     /// applied. Callers that display windows should use this; the raw
     /// `cached` stays available for bookkeeping.
     func presentable(for pid: pid_t, sort: String, includeMinimized: Bool,
-                     recency: [CGWindowID]) -> [WindowSnapshot] {
+                     includeElsewhere: Bool, recency: [CGWindowID]) -> [WindowSnapshot] {
         var windows = byApp[pid] ?? []
         if !includeMinimized { windows.removeAll(where: \.isMinimized) }
+        if !includeElsewhere { windows.removeAll(where: \.isElsewhere) }
         switch sort {
         case "title":
             windows.sort { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
@@ -120,37 +154,47 @@ actor WindowStore {
     }
 
     private func performRefresh(pid: pid_t) async -> [WindowSnapshot] {
-        // AX enumeration must happen on the main actor (AXUIElement is not
-        // Sendable); keep that hop small — enumerate, snapshot, return.
-        let snapshots = await Self.enumerate(pid: pid)
+        // Detached, so neither the main thread nor this actor waits on a slow
+        // app: hovers over other icons keep reading the cache meanwhile.
+        let known = await MainActor.run { HandleTable.shared.handles }
+        let found = await Task.detached(priority: .userInitiated) {
+            WindowScanner.scan(pid: pid, known: known)
+        }.value
 
         // The app may have died while we were enumerating.
         guard !tombstones.contains(pid) else { return [] }
 
         // Prune handles for windows that no longer exist, or the handle
         // table grows monotonically until the app quits.
-        let oldIDs = Set((byApp[pid] ?? []).map(\.id))
-        let newIDs = Set(snapshots.map(\.id))
-        let goneIDs = oldIDs.subtracting(newIDs)
+        let snapshots = found.snapshots
+        let gone = Set((byApp[pid] ?? []).map(\.id)).subtracting(snapshots.map(\.id))
         byApp[pid] = snapshots
-        if !goneIDs.isEmpty {
-            await MainActor.run {
-                for id in goneIDs { HandleTable.shared.forget(id) }
-            }
+        await MainActor.run {
+            for id in gone { HandleTable.shared.forget(id) }
+            for (id, handle) in found.handles { HandleTable.shared.setHandle(handle, for: id) }
         }
 
+        await Self.captureThumbnails(snapshots.map(\.id))
+        return snapshots
+    }
 
-        // Capture thumbnails, one IPC round trip per window, storing into
-        // the main-actor cache as each completes.
-        for snapshot in snapshots {
-            let image = WindowCapture.capture(snapshot.id)
-            if let image {
-                await MainActor.run {
-                    HandleTable.shared.setImage(image, for: snapshot.id)
+    /// Capture several windows at once, a few at a time. One capture can take
+    /// 30-150 ms on a busy GPU, so doing them in sequence made an app with
+    /// many windows visibly fill in card by card.
+    static func captureThumbnails(_ ids: [CGWindowID], maxHeight: CGFloat = 600) async {
+        await withTaskGroup(of: Void.self) { group in
+            var pending = ids.makeIterator()
+            func addNext() {
+                guard let id = pending.next() else { return }
+                group.addTask(priority: .userInitiated) {
+                    guard !Task.isCancelled,
+                          let image = WindowCapture.capture(id, maxHeight: maxHeight) else { return }
+                    await HandleTable.shared.setImage(image, for: id)
                 }
             }
+            for _ in 0..<3 { addNext() }
+            while await group.next() != nil { addNext() }
         }
-        return snapshots
     }
 
     func evict(pid: pid_t) async {
@@ -161,73 +205,6 @@ actor WindowStore {
         await MainActor.run {
             for id in ids { HandleTable.shared.forget(id) }
         }
-    }
-
-    // MARK: - Enumeration (main-actor hop)
-
-    @MainActor
-    private static func enumerate(pid: pid_t) -> [WindowSnapshot] {
-        let appElement = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(appElement, 0.25)
-
-        var windowsRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(
-            appElement, kAXWindowsAttribute as CFString, &windowsRef) == .success,
-            let axWindows = windowsRef as? [AXUIElement]
-        else { return [] }
-
-        var snapshots: [WindowSnapshot] = []
-        for axWindow in axWindows {
-            // Timeouts are per-element, NOT inherited from the app element —
-            // without this, reads on a wedged app's windows run at the ~6 s
-            // global default, on the main actor.
-            AXUIElementSetMessagingTimeout(axWindow, 0.25)
-            var windowID = CGWindowID(0)
-            guard _AXUIElementGetWindow(axWindow, &windowID) == .success, windowID != 0
-            else { continue }
-
-            func attr(_ name: String) -> CFTypeRef? {
-                var value: CFTypeRef?
-                guard AXUIElementCopyAttributeValue(axWindow, name as CFString, &value) == .success
-                else { return nil }
-                return value
-            }
-
-            // Decode the frame honestly: a failed decode means unknown, not
-            // zero. Gating on a defaulted zero frame silently dropped real
-            // windows whenever an app returned an unexpected AXValue shape.
-            var frame = CGRect.zero
-            var hasFrame = false
-            if let posValue = attr(kAXPositionAttribute),
-               let sizeValue = attr(kAXSizeAttribute),
-               CFGetTypeID(posValue) == AXValueGetTypeID(),
-               CFGetTypeID(sizeValue) == AXValueGetTypeID() {
-                var position = CGPoint.zero
-                var size = CGSize.zero
-                let gotPos = AXValueGetValue(posValue as! AXValue, .cgPoint, &position)
-                let gotSize = AXValueGetValue(sizeValue as! AXValue, .cgSize, &size)
-                if gotPos && gotSize {
-                    frame = CGRect(origin: position, size: size)
-                    hasFrame = true
-                }
-            }
-
-            let isMinimized = (attr(kAXMinimizedAttribute) as? Bool) ?? false
-
-            // Size gate: skip palettes and helper slivers — but only when we
-            // actually know the size, and never for minimized windows, whose
-            // AX frame can be degenerate.
-            if hasFrame && !isMinimized && (frame.width < 100 || frame.height < 100) { continue }
-
-            HandleTable.shared.setElement(axWindow, for: windowID)
-            snapshots.append(WindowSnapshot(
-                id: windowID,
-                pid: pid,
-                title: (attr(kAXTitleAttribute) as? String) ?? "",
-                frame: frame,
-                isMinimized: isMinimized))
-        }
-        return snapshots
     }
 }
 
@@ -258,14 +235,18 @@ enum WindowActions {
     }
 
     static func focus(_ id: CGWindowID, app: NSRunningApplication) {
-        guard let element = HandleTable.shared.element(for: id) else { return }
+        // May be nil for a window on another desktop. The WindowServer calls
+        // below need only the window id, so those still come forward.
+        let element = HandleTable.shared.element(for: id)
 
         // Un-minimize first if needed; raising a minimized window does nothing.
-        var minRef: CFTypeRef?
-        AXUIElementCopyAttributeValue(element, kAXMinimizedAttribute as CFString, &minRef)
-        if (minRef as? Bool) == true {
-            AXUIElementSetAttributeValue(
-                element, kAXMinimizedAttribute as CFString, false as CFBoolean)
+        if let element {
+            var minRef: CFTypeRef?
+            AXUIElementCopyAttributeValue(element, kAXMinimizedAttribute as CFString, &minRef)
+            if (minRef as? Bool) == true {
+                AXUIElementSetAttributeValue(
+                    element, kAXMinimizedAttribute as CFString, false as CFBoolean)
+            }
         }
 
         var psn = ProcessSerialNumber()
@@ -284,11 +265,49 @@ enum WindowActions {
             _ = SLPSPostEventRecordTo(&psn, buffer.baseAddress!)
         }
 
-        AXUIElementPerformAction(element, kAXRaiseAction as CFString)
+        if let element { AXUIElementPerformAction(element, kAXRaiseAction as CFString) }
     }
 }
 
 extension WindowActions {
+    enum Arrangement { case fill, left, right }
+
+    /// Move and resize a window within the screen it is on.
+    static func arrange(_ window: WindowSnapshot, _ arrangement: Arrangement) {
+        guard let element = HandleTable.shared.element(for: window.id) else { return }
+        let frame = window.frame.flippedForAppKit
+        let screen = NSScreen.screens.first { $0.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) }
+            ?? NSScreen.main
+        guard var target = screen?.visibleFrame else { return }
+        if arrangement != .fill { target.size.width = (target.width / 2).rounded(.down) }
+        if arrangement == .right { target.origin.x += target.width }
+        target = target.flippedForAppKit
+
+        AXUIElementSetAttributeValue(element, kAXMinimizedAttribute as CFString, false as CFBoolean)
+        func setPosition() {
+            var origin = target.origin
+            if let value = AXValueCreate(.cgPoint, &origin) {
+                AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, value)
+            }
+        }
+        // Position twice: an app may clamp the first move while the window is
+        // still its old size.
+        setPosition()
+        var size = target.size
+        if let value = AXValueCreate(.cgSize, &size) {
+            AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, value)
+        }
+        setPosition()
+    }
+
+    static func toggleFullScreen(_ id: CGWindowID) {
+        guard let element = HandleTable.shared.element(for: id) else { return }
+        var ref: CFTypeRef?
+        AXUIElementCopyAttributeValue(element, "AXFullScreen" as CFString, &ref)
+        let on = (ref as? Bool) ?? false
+        AXUIElementSetAttributeValue(element, "AXFullScreen" as CFString, (!on) as CFBoolean)
+    }
+
     /// Ask an app to open a new window by synthesizing Command-N to it.
     /// Universal because virtually every Mac app maps File ▸ New Window there;
     /// apps without the menu item simply ignore it.

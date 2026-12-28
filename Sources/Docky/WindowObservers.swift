@@ -32,7 +32,11 @@ final class WindowObservers {
 
     private init() {}
 
+    private var started = false
+
     func start() {
+        guard !started else { return }
+        started = true
         for app in NSWorkspace.shared.runningApplications
         where app.activationPolicy == .regular && !app.isTerminated {
             attach(to: app.processIdentifier)
@@ -69,6 +73,11 @@ final class WindowObservers {
     }
 
     // MARK: - Per-app attachment
+
+    func attachIfNeeded(_ app: NSRunningApplication) {
+        guard started, app.activationPolicy == .regular else { return }
+        attach(to: app.processIdentifier)
+    }
 
     private func attach(to pid: pid_t) {
         guard observers[pid] == nil else { return }

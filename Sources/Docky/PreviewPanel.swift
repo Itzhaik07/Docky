@@ -10,6 +10,7 @@ import SwiftUI
 /// panel steps through windows. (With Scrolly installed, that scroll clicks.)
 final class ScrollingHostingView<Content: View>: NSHostingView<Content> {
     var onScrollStep: ((Int) -> Void)?
+    var onMiddleClick: (() -> Void)?
     private var accumulated: CGFloat = 0
 
     override func scrollWheel(with event: NSEvent) {
@@ -21,6 +22,12 @@ final class ScrollingHostingView<Content: View>: NSHostingView<Content> {
             accumulated -= accumulated > 0 ? 40 : -40
             onScrollStep?(direction)
         }
+    }
+
+    override func otherMouseDown(with event: NSEvent) {}
+
+    override func otherMouseUp(with event: NSEvent) {
+        if event.buttonNumber == 2 { onMiddleClick?() }
     }
 }
 
@@ -78,6 +85,10 @@ final class PreviewPanel {
     private var peekTimer: Timer?
     private var peekCandidate: CGWindowID = 0
     private var lastHoveredCard: CGWindowID = 0
+    /// The card under the pointer right now, 0 when between cards.
+    private var hoveredCard: CGWindowID = 0
+    private var liveTask: Task<Void, Never>?
+    private var menuObserver: Any?
 
     /// Suppresses dismissal briefly after an in-panel action, so the resize
     /// that follows can't be read as "the pointer left".
@@ -107,6 +118,16 @@ final class PreviewPanel {
     /// Fired whenever this panel appears or disappears, so the owner can
     /// reconcile global state (currently the Dock auto-hide suppression).
     var onVisibilityChange: (() -> Void)?
+
+    #if DEBUG
+    var debugWindow: NSWindow? { panel }
+    var debugPeekVisible: Bool { peek.isVisible }
+    func debugPeek(_ window: WindowSnapshot, app: NSRunningApplication) {
+        interactionGraceUntil = .distantFuture
+        peek.show(window, title: window.title, blurred: false,
+                  avoiding: panel?.frame ?? .zero, on: NSScreen.main ?? NSScreen.screens[0])
+    }
+    #endif
 
     var isVisible: Bool { panel?.isVisible ?? false }
 
@@ -208,7 +229,7 @@ final class PreviewPanel {
             radius: Preferences.shared.cornerRadius,
             highlighted: scrollSelection >= 0 && scrollSelection < windows.count
                 ? windows[scrollSelection].id : nil,
-            thumbnail: { HandleTable.shared.image(for: $0) },
+            thumbnail: { HandleTable.shared.box(for: $0) },
             onCardHover: { [weak self] id, hovering in
                 self?.cardHover(id, hovering: hovering, app: app, windows: windows)
             },
@@ -257,6 +278,9 @@ final class PreviewPanel {
                 Feedback.shared.commit()
                 WindowActions.minimize(id)
                 self?.refreshSoon(app: app, iconFrame: iconFrame)
+            },
+            onMenu: { [weak self] action, window in
+                self?.perform(action, on: window, app: app)
             })
 
         let panel: NSPanel
@@ -281,6 +305,13 @@ final class PreviewPanel {
             self.hosting = hosting
         }
 
+        hosting?.onMiddleClick = { [weak self] in
+            guard let self, self.hoveredCard != 0 else { return }
+            self.noteInteraction()
+            Feedback.shared.commit()
+            WindowActions.close(self.hoveredCard)
+            self.refreshSoon(app: app, iconFrame: iconFrame)
+        }
         hosting?.onScrollStep = { [weak self] direction in
             self?.stepSelection(direction)
         }
@@ -304,6 +335,9 @@ final class PreviewPanel {
                               side: side, on: screen)
             anchoredOrigin = origin
         }
+        #if DEBUG
+        if DebugRender.isActive { interactionGraceUntil = .distantFuture; origin = DebugRender.offscreen }
+        #endif
         panel.setFrame(CGRect(origin: origin, size: size), display: true)
 
         // Bloom: fade the panel in on first appearance, honouring the
@@ -329,6 +363,7 @@ final class PreviewPanel {
            !windows.contains(where: { $0.id == peek.shownWindowID }) {
             peek.hide()
         }
+        HandleTable.shared.releaseBoxes(except: windows.map(\.id))
         self.shownWindows = windows
         self.shownApp = app
         if !dockFrame.isEmpty { self.shownDockFrame = dockFrame }
@@ -336,6 +371,79 @@ final class PreviewPanel {
         DockKeeper.shared.keepRevealed()
         onVisibilityChange?()
         startDismissWatch()
+        startLiveUpdates()
+    }
+
+    // MARK: - Live thumbnails
+
+    /// Recapture the visible windows for as long as the panel is up.
+    ///
+    /// Plain repeated captures rather than ScreenCaptureKit streams: a stream
+    /// per window costs far more in WindowServer than it saves here, and lights
+    /// the screen-recording indicator. The pause scales with how long a round
+    /// took, so a busy GPU gets fewer frames instead of a backlog.
+    private func startLiveUpdates() {
+        guard liveTask == nil, Preferences.shared.livePreviews,
+              CGPreflightScreenCaptureAccess() else { return }
+        liveTask = Task { [weak self] in
+            var pause: Duration = .milliseconds(200)
+            while !Task.isCancelled {
+                try? await Task.sleep(for: pause)
+                guard !Task.isCancelled, let self, self.isVisible else { return }
+                guard Preferences.shared.livePreviews,
+                      let app = self.shownApp, !Preferences.shared.isBlurred(app) else {
+                    pause = .seconds(1)
+                    continue
+                }
+                let ids = self.shownWindows
+                    .filter { !$0.isMinimized && !$0.isElsewhere }.prefix(10).map(\.id)
+                let started = ContinuousClock.now
+                await WindowStore.captureThumbnails(
+                    ids, maxHeight: Preferences.shared.thumbnailSize * 2)
+                let floor: Duration = ProcessInfo.processInfo.isLowPowerModeEnabled
+                    ? .seconds(1) : .milliseconds(150)
+                pause = max(floor, (ContinuousClock.now - started) * 3)
+            }
+        }
+    }
+
+    // MARK: - Card menu
+
+    private func perform(_ action: CardAction, on window: WindowSnapshot,
+                         app: NSRunningApplication) {
+        Feedback.shared.commit()
+        switch action {
+        case .fill, .left, .right:
+            // Give the Dock its space back first, or the window is fitted
+            // around a Dock that is about to slide away.
+            DockKeeper.shared.restoreBeforeActivating()
+            hide()
+            Task {
+                try? await Task.sleep(for: .milliseconds(120))
+                WindowActions.arrange(window, action == .fill ? .fill
+                                      : action == .left ? .left : .right)
+                WindowActions.focus(window.id, app: app)
+            }
+        case .fullScreen:
+            DockKeeper.shared.restoreBeforeActivating()
+            WindowActions.focus(window.id, app: app)
+            WindowActions.toggleFullScreen(window.id)
+            hide()
+        case .minimize:
+            noteInteraction()
+            WindowActions.minimize(window.id)
+            refreshSoon(app: app, iconFrame: iconFrame)
+        case .close:
+            noteInteraction()
+            WindowActions.close(window.id)
+            refreshSoon(app: app, iconFrame: iconFrame)
+        case .closeOthers:
+            noteInteraction()
+            for other in shownWindows where other.id != window.id {
+                WindowActions.close(other.id)
+            }
+            refreshSoon(app: app, iconFrame: iconFrame)
+        }
     }
 
     /// The Dock reliably tells us when the pointer moves between icons, but
@@ -359,6 +467,14 @@ final class PreviewPanel {
 
     private func startDismissWatch() {
         pointerMisses = 0
+        if menuObserver == nil {
+            // Closing a card's menu leaves the pointer wherever the menu was.
+            menuObserver = NotificationCenter.default.addObserver(
+                forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.noteInteraction() }
+            }
+        }
         guard dismissTimer == nil else { return }
         dismissTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.checkPointer() }
@@ -415,11 +531,19 @@ final class PreviewPanel {
             outsideClickMonitor = nil
         }
         lastHoveredCard = 0
+        hoveredCard = 0
+        liveTask?.cancel()
+        liveTask = nil
+        if let observer = menuObserver {
+            NotificationCenter.default.removeObserver(observer)
+            menuObserver = nil
+        }
         peekTimer?.invalidate()
         peekTimer = nil
         peekCandidate = 0
         peek.hide()
         panel?.orderOut(nil)
+        HandleTable.shared.releaseBoxes()
         shownPID = 0
         anchoredOrigin = nil
         interactionGraceUntil = .distantPast
@@ -434,6 +558,9 @@ final class PreviewPanel {
     /// peek only ever appears for the thing you're actually looking at.
     private func cardHover(_ id: CGWindowID, hovering: Bool,
                            app: NSRunningApplication, windows: [WindowSnapshot]) {
+        // Entering the next card can be reported before leaving the last one;
+        // that late exit must not cancel the new card's peek.
+        if !hovering, hoveredCard != id { return }
         peekTimer?.invalidate()
         peekTimer = nil
 
@@ -443,13 +570,29 @@ final class PreviewPanel {
             Feedback.shared.glide()
         }
 
+        if hovering { hoveredCard = id } else if hoveredCard == id { hoveredCard = 0 }
+
         guard hovering, Preferences.shared.peekEnabled else {
-            if !hovering, peek.shownWindowID == id { peek.hide() }
+            // A short grace: crossing the gap to the next card should slide
+            // the peek over to it, not blink it off and on.
+            if !hovering, peek.isVisible {
+                peekTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: false) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        if self?.hoveredCard == 0 { self?.peek.hide() }
+                    }
+                }
+            } else if !hovering {
+                // Drops a capture still in flight for the card just left.
+                peek.hide()
+            }
             return
         }
+        if peek.isVisible, peek.shownWindowID == id { return }
         peekCandidate = id
+        // Once peeking, the next card needs no second wait.
+        let delay = peek.isVisible ? 0.05 : Preferences.shared.peekDelay
         peekTimer = Timer.scheduledTimer(
-            withTimeInterval: Preferences.shared.peekDelay, repeats: false
+            withTimeInterval: delay, repeats: false
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.peekCandidate == id,
@@ -473,11 +616,7 @@ final class PreviewPanel {
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(250))
             _ = await WindowStore.shared.refresh(pid: app.processIdentifier)
-            let windows = await WindowStore.shared.presentable(
-                for: app.processIdentifier,
-                sort: Preferences.shared.windowSort,
-                includeMinimized: Preferences.shared.includeMinimized,
-                recency: Recency.shared.windowIDs)
+            let windows = await Preferences.shared.windows(for: app.processIdentifier)
             self.update(app: app, windows: windows, nearIconFrame: iconFrame)
         }
     }
@@ -570,7 +709,7 @@ struct PreviewStrip: View {
     let opacity: Double
     let radius: CGFloat
     let highlighted: CGWindowID?
-    let thumbnail: (CGWindowID) -> CGImage?
+    let thumbnail: (CGWindowID) -> ThumbnailBox
     let onCardHover: (CGWindowID, Bool) -> Void
     let onQuit: () -> Void
     let onHide: () -> Void
@@ -578,6 +717,7 @@ struct PreviewStrip: View {
     let onSelect: (CGWindowID) -> Void
     let onClose: (CGWindowID) -> Void
     let onMinimize: (CGWindowID) -> Void
+    let onMenu: (CardAction, WindowSnapshot) -> Void
     @State private var headerHovered = false
 
     var body: some View {
@@ -609,8 +749,7 @@ struct PreviewStrip: View {
             cardArea
         }
         .padding(10)
-        .background(.regularMaterial.opacity(opacity),
-                    in: RoundedRectangle(cornerRadius: radius))
+        .panelSurface(radius: radius, opacity: opacity)
         .fixedSize()
     }
 
@@ -662,7 +801,7 @@ struct PreviewStrip: View {
         WindowCard(
             number: numberFor(window),
             window: window,
-            image: thumbnail(window.id),
+            thumbnail: thumbnail(window.id),
             thumbHeight: thumbHeight,
             blurred: blurred,
             tint: tint,
@@ -672,13 +811,36 @@ struct PreviewStrip: View {
             onSelect: onSelect,
             onClose: onClose,
             onMinimize: onMinimize)
+        .contextMenu { menu(for: window) }
+    }
+
+    @ViewBuilder
+    private func menu(for window: WindowSnapshot) -> some View {
+        Button("Switch To") { onSelect(window.id) }
+        if window.isControllable {
+            if !window.isElsewhere {
+                Divider()
+                Button("Fill Screen") { onMenu(.fill, window) }
+                Button("Left Half") { onMenu(.left, window) }
+                Button("Right Half") { onMenu(.right, window) }
+            }
+            Button("Toggle Full Screen") { onMenu(.fullScreen, window) }
+            Divider()
+            Button(window.isMinimized ? "Restore" : "Minimize") { onMenu(.minimize, window) }
+            Button("Close") { onMenu(.close, window) }
+        }
+        if windows.count > 1 {
+            Button("Close Other Windows") { onMenu(.closeOthers, window) }
+        }
     }
 }
+
+enum CardAction { case fill, left, right, fullScreen, minimize, close, closeOthers }
 
 private struct WindowCard: View {
     let number: Int?
     let window: WindowSnapshot
-    let image: CGImage?
+    let thumbnail: ThumbnailBox
     let thumbHeight: CGFloat
     let blurred: Bool
     let tint: Color
@@ -694,7 +856,7 @@ private struct WindowCard: View {
         VStack(spacing: 4) {
             ZStack(alignment: .topLeading) {
                 Group {
-                    if let image {
+                    if let image = thumbnail.image {
                         Image(decorative: image, scale: 1)
                             .resizable()
                             .aspectRatio(contentMode: .fit)
@@ -724,7 +886,7 @@ private struct WindowCard: View {
                 // minimized state — DockDoor replaces them with a status
                 // label, which costs you the controls exactly when you
                 // want to act on the window (their issue #1471).
-                if hovering {
+                if hovering, window.isControllable {
                     HStack(spacing: 5) {
                         TrafficDot(color: .red, symbol: "xmark") { onClose(window.id) }
                         TrafficDot(color: .yellow, symbol: "minus") { onMinimize(window.id) }
@@ -741,6 +903,18 @@ private struct WindowCard: View {
                         .padding(4)
                         .frame(maxWidth: .infinity, maxHeight: .infinity,
                                alignment: .bottomLeading)
+                }
+
+                if window.isElsewhere {
+                    Image(systemName: "rectangle.on.rectangle")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 20, height: 18)
+                        .background(Capsule().fill(.black.opacity(0.55)))
+                        .padding(4)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity,
+                               alignment: .topTrailing)
+                        .help("On another desktop")
                 }
 
                 if window.isMinimized {

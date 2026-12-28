@@ -17,9 +17,11 @@ enum WindowCapture {
     ///   hundreds of megabytes. The default covers the largest thumbnail the
     ///   size slider allows (280pt at 2x), so big cards stay sharp.
     ///   Pass nil for full resolution (Peek does).
-    static func capture(_ windowID: CGWindowID, maxHeight: CGFloat? = 600) -> CGImage? {
+    static func capture(_ windowID: CGWindowID, maxHeight: CGFloat? = 600,
+                        retina: Bool = false) -> CGImage? {
         var id = UInt32(windowID)
-        let options: CGSWindowCaptureOptions = [.ignoreGlobalClipShape, .nominalResolution]
+        let options: CGSWindowCaptureOptions = [
+            .ignoreGlobalClipShape, retina ? .bestResolution : .nominalResolution]
         guard let array = CGSHWCaptureWindowList(CGSMainConnectionID(), &id, 1, options),
               CFArrayGetCount(array) > 0
         else { return nil }

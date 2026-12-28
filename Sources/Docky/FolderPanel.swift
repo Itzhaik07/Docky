@@ -386,8 +386,7 @@ struct FolderGrid: View {
         }
         .padding(12)
         .frame(width: 372)
-        .background(.regularMaterial.opacity(Preferences.shared.panelOpacity),
-                    in: RoundedRectangle(cornerRadius: Preferences.shared.cornerRadius))
+        .panelSurface(radius: Preferences.shared.cornerRadius, opacity: Preferences.shared.panelOpacity)
         .fixedSize(horizontal: false, vertical: true)
     }
 

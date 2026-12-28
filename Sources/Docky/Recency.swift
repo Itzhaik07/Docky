@@ -35,6 +35,9 @@ final class Recency {
             let pid = app.processIdentifier
             MainActor.assumeIsolated {
                 Recency.shared.touch(pid)
+                // An app too busy to accept an observer when it launched
+                // gets another chance once it is in use.
+                WindowObservers.shared.attachIfNeeded(app)
             }
         }
         NSWorkspace.shared.notificationCenter.addObserver(

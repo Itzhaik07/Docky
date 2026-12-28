@@ -173,15 +173,10 @@ final class Switcher {
     /// than whichever one the accessibility API happened to list first.
     private func collectEntries(for apps: [NSRunningApplication]) async -> [Entry] {
         var collected: [Entry] = []
-        let sort = Preferences.shared.windowSort
-        let includeMinimized = Preferences.shared.includeMinimized
-        let recency = Recency.shared.windowIDs
         for app in apps {
             // The display path, so sort order and the minimized preference
             // mean the same thing in the switcher as in the hover panel.
-            let ordered = await WindowStore.shared.presentable(
-                for: app.processIdentifier, sort: sort,
-                includeMinimized: includeMinimized, recency: recency)
+            let ordered = await Preferences.shared.windows(for: app.processIdentifier)
             for snapshot in ordered {
                 collected.append(Entry(snapshot: snapshot, app: app))
             }
@@ -461,7 +456,7 @@ struct SwitcherStrip: View {
             .padding(.horizontal, 18)
             .padding(.bottom, 12)
         }
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+        .panelSurface(radius: 18)
         .frame(maxWidth: 1200)
         .fixedSize(horizontal: false, vertical: true)
     }

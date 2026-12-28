@@ -53,6 +53,20 @@ func CGSHWCaptureWindowList(
     _ options: CGSWindowCaptureOptions
 ) -> CFArray?
 
+// Spaces: which windows are really on screen on each desktop.
+@_silgen_name("CGSCopyManagedDisplaySpaces")
+func CGSCopyManagedDisplaySpaces(_ cid: CGSConnectionID) -> CFArray?
+
+@_silgen_name("CGSCopyWindowsWithOptionsAndTags")
+func CGSCopyWindowsWithOptionsAndTags(
+    _ cid: CGSConnectionID, _ owner: UInt32, _ spaces: CFArray, _ options: UInt32,
+    _ setTags: UnsafeMutablePointer<UInt64>, _ clearTags: UnsafeMutablePointer<UInt64>
+) -> CFArray?
+
+// Builds an AXUIElement for a window the app won't list (other desktops).
+@_silgen_name("_AXUIElementCreateWithRemoteToken")
+func _AXUIElementCreateWithRemoteToken(_ data: CFData) -> Unmanaged<AXUIElement>?
+
 // MARK: - SkyLight Private APIs for Window Focusing
 
 // Process Serial Number (legacy Carbon API type)

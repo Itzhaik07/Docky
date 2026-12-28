@@ -16,6 +16,10 @@ Hover a Dock icon and Docky shows you that app's windows — live thumbnails, in
 ## Features
 
 - **Dock previews** — hover an icon, see its windows. Click a thumbnail to jump to it. Traffic lights on each card close or minimize the window without a focus switch — and they stay available on minimized windows.
+- **Every desktop** — windows in full screen or on another desktop are included, marked with a small badge.
+- **Live** — thumbnails keep updating while the panel is open, and slow down by themselves when the Mac is busy.
+- **Peek** — linger on a card to see the window at its real place and size without switching to it.
+- **Card shortcuts** — middle-click closes a window; right-click fills the screen, snaps left or right, goes full screen, or closes the others.
 - **Window switcher** — <kbd>⌥Tab</kbd>, held-modifier cycling with previews, ordered by actual recency. A bare quick tap toggles your two most recent windows, reliably. <kbd>⌘Tab</kbd> remains Apple's.
 - **In-app switcher** — <kbd>⌥`</kbd> cycles only the current app's windows. Different scope, different keys, no mode to remember.
 - **Everything is live** — every setting applies instantly. Nothing ever asks you to restart the app, and nothing accumulates staleness that only a relaunch clears.

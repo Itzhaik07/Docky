@@ -63,6 +63,9 @@ final class DockKeeper {
 
     /// A panel is up: keep the Dock out. No-op when auto-hide is off.
     func keepRevealed() {
+        #if DEBUG
+        if DebugRender.isActive { return }
+        #endif
         restoreWork?.cancel()
         restoreWork = nil
         guard !suppressed, let get = getAutoHide, let set = setAutoHide, get() else { return }

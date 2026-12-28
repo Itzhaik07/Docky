@@ -6,6 +6,9 @@ import ServiceManagement
 struct DockyApp {
     static func main() {
         let app = NSApplication.shared
+        #if DEBUG
+        if DebugRender.isActive { DebugRender.run(); return }
+        #endif
         let delegate = AppDelegate()
         app.delegate = delegate
         app.setActivationPolicy(.accessory)
@@ -141,7 +144,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         applyPreferences()
-        observePreferences()
         NSLog("[Docky] watching the Dock; switcher armed")
     }
 
@@ -267,10 +269,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { @MainActor [previewPanel] in
             _ = await WindowStore.shared.refresh(pid: pid)
             guard generation == self.hoverGeneration else { return }
-            let windows = await WindowStore.shared.presentable(
-                for: pid, sort: self.prefs.windowSort,
-                includeMinimized: self.prefs.includeMinimized,
-                recency: Recency.shared.windowIDs)
+            let windows = await Preferences.shared.windows(for: pid)
             guard generation == self.hoverGeneration, !windows.isEmpty else { return }
             DockKeeper.shared.restoreBeforeActivating()
             previewPanel.showCentered(app: app, windows: windows)
@@ -355,10 +354,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let generation = hoverGeneration
         let pid = app.processIdentifier
         Task { @MainActor [previewPanel] in
-            let cached = await WindowStore.shared.presentable(
-                for: pid, sort: self.prefs.windowSort,
-                includeMinimized: self.prefs.includeMinimized,
-                recency: Recency.shared.windowIDs)
+            let cached = await Preferences.shared.windows(for: pid)
             guard generation == self.hoverGeneration else { return }
             if !cached.isEmpty {
                 previewPanel.show(app: app, windows: cached, nearIconFrame: item.iconFrame, dockFrame: item.dockFrame)
@@ -368,10 +364,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 previewPanel.hide()
             }
             _ = await WindowStore.shared.refresh(pid: pid)
-            let fresh = await WindowStore.shared.presentable(
-                for: pid, sort: self.prefs.windowSort,
-                includeMinimized: self.prefs.includeMinimized,
-                recency: Recency.shared.windowIDs)
+            let fresh = await Preferences.shared.windows(for: pid)
             guard generation == self.hoverGeneration else { return }
             // Nothing to preview → no panel. An empty card on hover is noise.
             if fresh.isEmpty {

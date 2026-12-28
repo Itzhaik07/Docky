@@ -81,6 +81,24 @@ public final class Preferences {
     /// Include minimized windows in previews and the switcher.
     public var includeMinimized: Bool = true { didSet { save("includeMinimized", includeMinimized) } }
 
+    /// Include windows on other desktops and in fullscreen spaces.
+    public var includeElsewhere: Bool = true { didSet { save("includeElsewhere", includeElsewhere) } }
+
+    /// Keep thumbnails updating while a panel is open.
+    public var livePreviews: Bool = true { didSet { save("livePreviews", livePreviews) } }
+
+    /// "place" shows the peeked window where it really is, like Windows;
+    /// "side" shows it large beside the panel.
+    public var peekStyle: String = "place" { didSet { save("peekStyle", peekStyle) } }
+
+    /// An app's windows, filtered and sorted the way the user asked. The one
+    /// path every panel uses, so settings mean the same thing everywhere.
+    func windows(for pid: pid_t) async -> [WindowSnapshot] {
+        await WindowStore.shared.presentable(
+            for: pid, sort: windowSort, includeMinimized: includeMinimized,
+            includeElsewhere: includeElsewhere, recency: Recency.shared.windowIDs)
+    }
+
     /// Clicking a card focuses the window (false) or also raises the whole
     /// app so its other windows come forward (true).
     public var clickRaisesApp: Bool = false { didSet { save("clickRaisesApp", clickRaisesApp) } }
@@ -210,6 +228,9 @@ public final class Preferences {
         accentSource = defaults.string(forKey: "accentSource") ?? "app"
         windowSort = defaults.string(forKey: "windowSort") ?? "recency"
         includeMinimized = bool("includeMinimized", true)
+        includeElsewhere = bool("includeElsewhere", true)
+        livePreviews = bool("livePreviews", true)
+        peekStyle = defaults.string(forKey: "peekStyle") ?? "place"
         clickRaisesApp = bool("clickRaisesApp", false)
         peekEnabled = bool("peekEnabled", true)
         peekDelay = number("peekDelay", 0.6)
@@ -234,6 +255,7 @@ public final class Preferences {
         if hoverDelay < 0 || hoverDelay > 1.0 { hoverDelay = 0.18 }
         if panelOpacity < 0.3 || panelOpacity > 1.0 { panelOpacity = 1.0 }
         if cornerRadius < 0 || cornerRadius > 32 { cornerRadius = 14 }
+        if !["place", "side"].contains(peekStyle) { peekStyle = "place" }
         if !["app", "accent"].contains(accentSource) { accentSource = "app" }
         if !["recency", "app", "title"].contains(windowSort) { windowSort = "recency" }
         if !["option", "control"].contains(switcherModifier) { switcherModifier = "option" }
@@ -261,6 +283,9 @@ public final class Preferences {
         accentSource = "app"
         windowSort = "recency"
         includeMinimized = true
+        includeElsewhere = true
+        livePreviews = true
+        peekStyle = "place"
         clickRaisesApp = false
         previewHotkeyEnabled = true
         appLayouts = [:]
@@ -282,6 +307,7 @@ public final class Preferences {
                     "hoverDelay", "showTitles", "showNumbers", "showMenuBarIcon",
                     "excludedBundleIDs", "panelOpacity", "cornerRadius", "accentSource",
                     "windowSort", "includeMinimized",
+                    "includeElsewhere", "livePreviews", "peekStyle",
                     "clickRaisesApp", "previewHotkeyEnabled", "appLayouts",
                     ] {
             defaults.removeObject(forKey: key)
