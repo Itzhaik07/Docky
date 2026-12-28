@@ -134,28 +134,10 @@ final class FolderPanel {
         let screen = NSScreen.screens.first { $0.frame.intersects(iconFrame) }
             ?? NSScreen.main ?? NSScreen.screens[0]
         let size = hosting?.fittingSize ?? .zero
-        var exclusion = iconFrame
-        if !dockFrame.isEmpty { exclusion = exclusion.union(dockFrame) }
-        let visible = screen.visibleFrame
-        let frame = screen.frame
-
-        let distLeft = iconFrame.minX - frame.minX
-        let distRight = frame.maxX - iconFrame.maxX
-        let distBottom = iconFrame.minY - frame.minY
-        let gap = DockGap.size
-        var origin: CGPoint
-        if distLeft <= distRight && distLeft <= distBottom {
-            origin = CGPoint(x: max(exclusion.maxX, frame.minX + exclusion.width) + gap,
-                             y: iconFrame.midY - size.height / 2)
-        } else if distRight <= distLeft && distRight <= distBottom {
-            origin = CGPoint(x: min(exclusion.minX, frame.maxX - exclusion.width) - gap - size.width,
-                             y: iconFrame.midY - size.height / 2)
-        } else {
-            origin = CGPoint(x: iconFrame.midX - size.width / 2,
-                             y: max(exclusion.maxY, frame.minY + exclusion.height) + gap)
-        }
-        origin.x = max(visible.minX + 8, min(origin.x, visible.maxX - size.width - 8))
-        origin.y = max(visible.minY + 8, min(origin.y, visible.maxY - size.height - 8))
+        let origin = DockGap.origin(
+            size: size, icon: iconFrame, dock: dockFrame,
+            side: DockGap.side(of: iconFrame, on: screen.frame),
+            screen: screen.frame, visible: screen.visibleFrame)
         panel.setFrame(CGRect(origin: origin, size: size), display: true)
         panel.orderFrontRegardless()
 

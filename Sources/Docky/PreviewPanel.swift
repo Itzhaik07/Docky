@@ -131,21 +131,6 @@ final class PreviewPanel {
 
     var isVisible: Bool { panel?.isVisible ?? false }
 
-    /// Which screen edge the Dock hugs, inferred from the icon frame — the
-    /// icon's nearest edge *is* the Dock's side. Shared by layout and
-    /// positioning so they can't disagree.
-    enum DockSide { case left, right, bottom }
-
-    private func dockSide(of iconFrame: CGRect, on screen: NSScreen) -> DockSide {
-        let frame = screen.frame
-        let distLeft = iconFrame.minX - frame.minX
-        let distRight = frame.maxX - iconFrame.maxX
-        let distBottom = iconFrame.minY - frame.minY
-        if distLeft <= distRight && distLeft <= distBottom { return .left }
-        if distRight <= distLeft && distRight <= distBottom { return .right }
-        return .bottom
-    }
-
     /// Show the panel centred on the pointer's screen, for the keyboard route
     /// where there is no Dock icon to anchor to.
     func showCentered(app: NSRunningApplication, windows: [WindowSnapshot]) {
@@ -186,7 +171,7 @@ final class PreviewPanel {
 
         let screen = NSScreen.screens.first { $0.frame.intersects(iconFrame) }
             ?? NSScreen.main ?? NSScreen.screens[0]
-        let side = dockSide(of: iconFrame, on: screen)
+        let side = DockGap.side(of: iconFrame, on: screen.frame)
 
         // Layout: match the Dock unless overridden. A side Dock gets a
         // vertical stack running parallel to it; a bottom Dock gets a row.
@@ -330,9 +315,9 @@ final class PreviewPanel {
                   screen.visibleFrame.contains(CGRect(origin: anchored, size: size).insetBy(dx: 4, dy: 4)) {
             origin = anchored
         } else {
-            origin = position(size: size, iconFrame: iconFrame,
-                              dockFrame: dockFrame.isEmpty ? shownDockFrame : dockFrame,
-                              side: side, on: screen)
+            origin = DockGap.origin(size: size, icon: iconFrame,
+                                    dock: dockFrame.isEmpty ? shownDockFrame : dockFrame,
+                                    side: side, screen: screen.frame, visible: screen.visibleFrame)
             anchoredOrigin = origin
         }
         #if DEBUG
@@ -646,56 +631,6 @@ final class PreviewPanel {
         let height = min(size.height, safe.height - 16)
         return CGPoint(x: safe.midX - width / 2,
                        y: safe.midY - height / 2)
-    }
-
-    /// Place the strip adjacent to the icon, clear of the Dock, clamped to
-    /// the visible frame (which macOS already defines as "not under the
-    /// Dock" — the second line of defense).
-    private func position(size: CGSize, iconFrame: CGRect, dockFrame: CGRect,
-                          side: DockSide, on screen: NSScreen) -> CGPoint {
-        let visible = screen.visibleFrame
-        let gap = DockGap.size
-
-        // Clear the whole Dock, not just the icon. With auto-hide the Dock
-        // may still be sliding out when we place the panel, so the icon sits
-        // where the Dock *currently* is rather than where it will settle —
-        // position against the icon alone and the panel lands on top of the
-        // Dock's final resting place. The Dock's own frame gives us the
-        // strip's true extent; project it to its settled screen edge, since
-        // that too can be mid-animation.
-        var exclusion = iconFrame
-        if !dockFrame.isEmpty { exclusion = exclusion.union(dockFrame) }
-
-        var origin: CGPoint
-        switch side {
-        case .left:
-            let settledEdge = max(exclusion.maxX, screen.frame.minX + exclusion.width)
-            origin = CGPoint(x: settledEdge + gap,
-                             y: iconFrame.midY - size.height / 2)
-        case .right:
-            let settledEdge = min(exclusion.minX, screen.frame.maxX - exclusion.width)
-            origin = CGPoint(x: settledEdge - gap - size.width,
-                             y: iconFrame.midY - size.height / 2)
-        case .bottom:
-            let settledEdge = max(exclusion.maxY, screen.frame.minY + exclusion.height)
-            origin = CGPoint(x: iconFrame.midX - size.width / 2,
-                             y: settledEdge + gap)
-        }
-
-        origin.x = max(visible.minX + 8, min(origin.x, visible.maxX - size.width - 8))
-        origin.y = max(visible.minY + 8, min(origin.y, visible.maxY - size.height - 8))
-
-        // Last line of defence: if the result still overlaps the Dock (a
-        // clamp against a small screen can push it back), shove it clear.
-        var placed = CGRect(origin: origin, size: size)
-        if !dockFrame.isEmpty && placed.intersects(exclusion.insetBy(dx: -4, dy: -4)) {
-            switch side {
-            case .left:   placed.origin.x = exclusion.maxX + gap
-            case .right:  placed.origin.x = exclusion.minX - gap - size.width
-            case .bottom: placed.origin.y = exclusion.maxY + gap
-            }
-        }
-        return placed.origin
     }
 }
 

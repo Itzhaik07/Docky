@@ -6,7 +6,45 @@ enum DockGap {
     /// Snug on purpose. The Dock shows its own name label about 8 pt from its
     /// edge and offers no way to turn that off, so the panel starts before the
     /// label and covers it whole. The panel's header carries the name instead.
-    static let size: CGFloat = 4
+    nonisolated static let size: CGFloat = 2
+
+    enum Side { case left, right, bottom }
+
+    /// Which screen edge the Dock hugs: the icon's nearest one.
+    nonisolated static func side(of icon: CGRect, on screen: CGRect) -> Side {
+        let left = icon.minX - screen.minX, right = screen.maxX - icon.maxX
+        let bottom = icon.minY - screen.minY
+        if left <= right && left <= bottom { return .left }
+        if right <= left && right <= bottom { return .right }
+        return .bottom
+    }
+
+    /// Where a panel goes: against the Dock, centred on the icon, and at
+    /// least 8 pt inside every OTHER edge of the usable screen.
+    ///
+    /// The Dock's own edge must not get that margin. While the Dock is out,
+    /// `visible` already ends at it, so the margin pushed the panel off the
+    /// Dock and left a sliver of its label showing.
+    nonisolated static func origin(size: CGSize, icon: CGRect, dock: CGRect, side: Side,
+                                   screen: CGRect, visible: CGRect) -> CGPoint {
+        let margin: CGFloat = 8
+        let inset: CGFloat = 4   // the Dock floats this far off the edge
+        // An auto-hiding Dock may still be sliding, so work from its width
+        // against the screen edge, not only from where it is right now.
+        let strip = dock.isEmpty ? icon : dock
+        var origin = CGPoint(x: icon.midX - size.width / 2, y: icon.midY - size.height / 2)
+        origin.x = max(visible.minX + margin, min(origin.x, visible.maxX - size.width - margin))
+        origin.y = max(visible.minY + margin, min(origin.y, visible.maxY - size.height - margin))
+        switch side {
+        case .left:
+            origin.x = max(strip.maxX, screen.minX + inset + strip.width) + self.size
+        case .right:
+            origin.x = min(strip.minX, screen.maxX - inset - strip.width) - self.size - size.width
+        case .bottom:
+            origin.y = max(strip.maxY, screen.minY + inset + strip.height) + self.size
+        }
+        return origin
+    }
 
     /// True while the pointer is on the icon, on the panel, or crossing
     /// between them.
