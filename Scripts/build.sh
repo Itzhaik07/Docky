@@ -19,9 +19,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 APP_NAME="Docky"
-BUNDLE_ID="com.itzhaik07.detent"
-VERSION="0.1.0"
-BUILD_NUMBER="1"
+BUNDLE_ID="com.itzhaik07.docky"
+VERSION="0.2.0"
+BUILD_NUMBER="2"
 CONFIG="release"
 OUT="build"
 APP="$OUT/$APP_NAME.app"
@@ -42,8 +42,14 @@ echo "==> Building ($CONFIG)"
 # Universal: SwiftPM builds host-arch only by default, which shipped
 # an arm64-only binary that simply will not launch on an Intel Mac.
 swift build -c "$CONFIG" --arch arm64 --arch x86_64 2>&1 | grep -v "was deprecated in macOS 27" | grep -v "^ *[0-9]* |" | grep -v "^ *|" | grep -v "^\[#" || true
-BIN=".build/apple/Products/$(echo "$CONFIG" | sed 's/^./\U&/')/$APP_NAME"
-[ -f "$BIN" ] || BIN=".build/$CONFIG/$APP_NAME"
+# SwiftPM maintains .build/<config> as a symlink into the real products
+# directory, which has moved across toolchains (.build/apple/Products/<Config>,
+# now .build/out/Products/<Config>). The symlink is the stable interface, so it
+# is the primary; the layout-specific paths only catch a stale or missing link.
+CONFIG_CAP="$(tr '[:lower:]' '[:upper:]' <<< "${CONFIG:0:1}")${CONFIG:1}"
+BIN=".build/$CONFIG/$APP_NAME"
+[ -f "$BIN" ] || BIN=".build/out/Products/$CONFIG_CAP/$APP_NAME"
+[ -f "$BIN" ] || BIN=".build/apple/Products/$CONFIG_CAP/$APP_NAME"
 [ -f "$BIN" ] || { echo "build failed: no binary at $BIN" >&2; exit 1; }
 
 echo "==> Assembling $APP"

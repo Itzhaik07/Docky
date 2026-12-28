@@ -1,6 +1,7 @@
 .DS_Store
 .build/
 build/
+dist/
 DerivedData/
 *.xcuserstate
 xcuserdata/
@@ -12,3 +13,4 @@ Sounds/_audition.*
 *.p12
 *.pem
 *.certSigningRequest
+Assets/AppIcon.iconset/

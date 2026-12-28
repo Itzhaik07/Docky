@@ -2,8 +2,8 @@
 // no source bitmap, so it's crisp at 16px and 1024px alike and anyone can
 // retune it by editing constants and re-running.
 //
-//   swiftc -O Tools/MakeIcon/main.swift -o /private/tmp/claude-501/s/730238560142/scratchpad/replay/tmp/make-icon
-//   /private/tmp/claude-501/s/730238560142/scratchpad/replay/tmp/make-icon Assets/AppIcon.iconset
+//   swiftc -O Tools/MakeIcon/main.swift -o /tmp/make-icon
+//   /tmp/make-icon Assets/AppIcon.iconset
 //   iconutil -c icns Assets/AppIcon.iconset -o Assets/AppIcon.icns
 //
 // Composition: the macOS squircle (824pt on the 1024 grid, per Apple's Big
