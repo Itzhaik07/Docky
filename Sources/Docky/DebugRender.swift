@@ -33,7 +33,7 @@ enum DebugRender {
               listed.filter { HandleTable.shared.image(for: $0.id) != nil }.count, "of", listed.count)
         let took = await clock.measure { _ = await WindowStore.shared.refresh(pid: app.processIdentifier) }
         let again = await clock.measure { _ = await WindowStore.shared.refresh(pid: app.processIdentifier) }
-        let windows = await Preferences.shared.windows(for: app.processIdentifier)
+        var windows = await Preferences.shared.windows(for: app.processIdentifier)
         print(bundleID, "windows:", windows.count, "first:", took, "again:", again)
         for w in windows {
             print("  ", w.id, "\(Int(w.frame.width))x\(Int(w.frame.height))",
@@ -43,12 +43,22 @@ enum DebugRender {
         }
         guard !windows.isEmpty else { return }
         let panel = PreviewPanel()
+        if onscreen, let first = windows.first {
+            // Worst case: two cards, so the label falls between them.
+            windows.append(WindowSnapshot(id: 1, pid: first.pid, title: "Second window",
+                                          frame: first.frame, isMinimized: false))
+            showStandInLabel(app.localizedName ?? "")
+        }
         panel.show(app: app, windows: windows, nearIconFrame: CGRect(x: 10, y: 733, width: 52, height: 52),
                    dockFrame: CGRect(x: 6, y: 140, width: 83, height: 804))
         try? await Task.sleep(for: .milliseconds(900))
         let first = HandleTable.shared.box(for: windows[0].id).image
         save(panel.debugWindow, "\(bundleID)-panel")
         if onscreen {
+            let near = Process()
+            near.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            near.arguments = ["-x", "-R0,150,700,500", folder! + "/label.png"]
+            try? near.run(); near.waitUntilExit()
             panel.debugPeek(windows[0], app: app)
             let asked = clock.now
             while !panel.debugPeekVisible, clock.now - asked < .seconds(3) {
@@ -59,12 +69,28 @@ enum DebugRender {
             try? await Task.sleep(for: .milliseconds(400))
             let shot = Process()
             shot.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-            shot.arguments = ["-x", folder! + "/\(bundleID)-screen.png"]
+            shot.arguments = ["-x", "-R0,150,700,500", folder! + "/\(bundleID)-screen.png"]
             try? shot.run(); shot.waitUntilExit()
             print("live updated:", HandleTable.shared.box(for: windows[0].id).image !== first,
                   "peek shown:", panel.debugPeekVisible)
         }
         panel.hide()
+    }
+
+    private static var label: NSPanel?
+    /// Where the Dock draws its own label, measured from a screenshot.
+    private static func showStandInLabel(_ name: String) {
+        let view = NSHostingView(rootView: Text(name).font(.system(size: 13))
+            .padding(.horizontal, 13).padding(.vertical, 5)
+            .background(Capsule().fill(Color(white: 0.35))).foregroundStyle(.white))
+        let size = view.fittingSize
+        let panel = NSPanel(contentRect: CGRect(x: 97, y: 759 - size.height / 2, width: size.width, height: size.height),
+                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.contentView = view
+        panel.backgroundColor = .clear
+        panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)))
+        panel.orderFrontRegardless()
+        label = panel
     }
 
     private static func renderSettings() async {

@@ -142,8 +142,7 @@ final class FolderPanel {
         let distLeft = iconFrame.minX - frame.minX
         let distRight = frame.maxX - iconFrame.maxX
         let distBottom = iconFrame.minY - frame.minY
-        // Past the Dock's own name label, which appears right beside the icon.
-        let gap = DockLabel.clearance(for: title, besideSideDock: min(distLeft, distRight) <= distBottom)
+        let gap = DockGap.size
         var origin: CGPoint
         if distLeft <= distRight && distLeft <= distBottom {
             origin = CGPoint(x: max(exclusion.maxX, frame.minX + exclusion.width) + gap,
@@ -192,7 +191,7 @@ final class FolderPanel {
     /// Lets the owner leave a panel up while the pointer is on its way to it.
     var pointerIsNear: Bool {
         guard let panel, panel.isVisible else { return false }
-        return DockLabel.pointerIsNear(icon: iconFrame, panel: panel.frame)
+        return DockGap.pointerIsNear(icon: iconFrame, panel: panel.frame)
     }
 
     private func checkPointer() {

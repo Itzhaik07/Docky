@@ -1,23 +1,15 @@
 import AppKit
 
-/// Room for the name label the Dock itself shows beside a hovered icon.
-///
-/// The Dock doesn't publish the label's frame, so its size is worked out from
-/// the text. Erring slightly wide is fine: a few points of extra gap look
-/// better than a clipped name.
+/// The space between the Dock and a panel.
 @MainActor
-enum DockLabel {
-    /// Distance from the Dock's edge to where a panel can start.
-    static func clearance(for title: String, besideSideDock: Bool) -> CGFloat {
-        guard !title.isEmpty else { return 12 }
-        // Above a bottom Dock the label is one line, whatever the name.
-        guard besideSideDock else { return 46 }
-        let text = (title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13)])
-        return min(ceil(text.width) + 44, 280)
-    }
+enum DockGap {
+    /// Snug on purpose. The Dock shows its own name label about 8 pt from its
+    /// edge and offers no way to turn that off, so the panel starts before the
+    /// label and covers it whole. The panel's header carries the name instead.
+    static let size: CGFloat = 4
 
-    /// True while the pointer is on the icon, on the panel, or crossing the
-    /// gap between them, where the label is.
+    /// True while the pointer is on the icon, on the panel, or crossing
+    /// between them.
     static func pointerIsNear(icon: CGRect, panel: CGRect) -> Bool {
         near(NSEvent.mouseLocation, icon: icon, panel: panel)
     }

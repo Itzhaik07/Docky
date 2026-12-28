@@ -332,7 +332,7 @@ final class PreviewPanel {
         } else {
             origin = position(size: size, iconFrame: iconFrame,
                               dockFrame: dockFrame.isEmpty ? shownDockFrame : dockFrame,
-                              side: side, on: screen, title: app.localizedName ?? "")
+                              side: side, on: screen)
             anchoredOrigin = origin
         }
         #if DEBUG
@@ -488,7 +488,7 @@ final class PreviewPanel {
     /// Lets the owner leave a panel up while the pointer is on its way to it.
     var pointerIsNear: Bool {
         guard let panel, panel.isVisible else { return false }
-        return DockLabel.pointerIsNear(icon: iconFrame, panel: panel.frame)
+        return DockGap.pointerIsNear(icon: iconFrame, panel: panel.frame)
     }
 
     private func checkPointer() {
@@ -652,10 +652,9 @@ final class PreviewPanel {
     /// the visible frame (which macOS already defines as "not under the
     /// Dock" — the second line of defense).
     private func position(size: CGSize, iconFrame: CGRect, dockFrame: CGRect,
-                          side: DockSide, on screen: NSScreen, title: String) -> CGPoint {
+                          side: DockSide, on screen: NSScreen) -> CGPoint {
         let visible = screen.visibleFrame
-        // Past the Dock's own name label, which appears right beside the icon.
-        let gap = DockLabel.clearance(for: title, besideSideDock: side != .bottom)
+        let gap = DockGap.size
 
         // Clear the whole Dock, not just the icon. With auto-hide the Dock
         // may still be sliding out when we place the panel, so the icon sits
@@ -736,8 +735,8 @@ struct PreviewStrip: View {
                         .frame(width: 18, height: 18)
                 }
                 Text(appName)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
                 if blurred {
                     Image(systemName: "eye.slash.fill")
                         .font(.system(size: 9))
