@@ -132,7 +132,7 @@ final class WindowObservers {
         // notifications for its whole subtree). One refresh per burst.
         pendingRefresh[pid]?.cancel()
         let work = DispatchWorkItem {
-            Task { _ = await WindowStore.shared.refresh(pid: pid) }
+            Task { _ = await WindowStore.shared.refresh(pid: pid, capture: false) }
         }
         pendingRefresh[pid] = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)

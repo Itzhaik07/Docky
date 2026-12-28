@@ -138,7 +138,17 @@ actor WindowStore {
     /// in-flight refresh's real result. The earlier skip-and-return-cache
     /// version handed callers stale (often empty) data that they then treated
     /// as ground truth — hiding panels that should have shown.
-    func refresh(pid: pid_t) async -> [WindowSnapshot] {
+    ///
+    /// `capture` takes pictures of the windows, so only pass true when
+    /// previews are on screen or about to be. Background bookkeeping must
+    /// never record the screen.
+    func refresh(pid: pid_t, capture: Bool = true) async -> [WindowSnapshot] {
+        let snapshots = await refreshList(pid: pid)
+        if capture { await Self.captureThumbnails(snapshots.map(\.id)) }
+        return snapshots
+    }
+
+    private func refreshList(pid: pid_t) async -> [WindowSnapshot] {
         if let running = inFlight[pid] {
             return await running.value
         }
@@ -174,7 +184,6 @@ actor WindowStore {
             for (id, handle) in found.handles { HandleTable.shared.setHandle(handle, for: id) }
         }
 
-        await Self.captureThumbnails(snapshots.map(\.id))
         return snapshots
     }
 

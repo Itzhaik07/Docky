@@ -28,6 +28,9 @@ enum DebugRender {
         guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first
         else { print(bundleID, "not running"); return }
         let clock = ContinuousClock()
+        let listed = await WindowStore.shared.refresh(pid: app.processIdentifier, capture: false)
+        print("background refresh captured:",
+              listed.filter { HandleTable.shared.image(for: $0.id) != nil }.count, "of", listed.count)
         let took = await clock.measure { _ = await WindowStore.shared.refresh(pid: app.processIdentifier) }
         let again = await clock.measure { _ = await WindowStore.shared.refresh(pid: app.processIdentifier) }
         let windows = await Preferences.shared.windows(for: app.processIdentifier)

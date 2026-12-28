@@ -342,7 +342,7 @@ struct GeneralTab: View {
             } header: {
                 Text("Permissions")
             } footer: {
-                Text("Accessibility reads which Dock icon you hover and lists windows. Screen Recording captures thumbnails. Nothing leaves your Mac — there is no network code in this app.")
+                Text("Accessibility reads which Dock icon you hover and lists windows. Screen Recording captures thumbnails, only while previews or the switcher are open. Nothing leaves your Mac — there is no network code in this app.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 
