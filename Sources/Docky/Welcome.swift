@@ -132,7 +132,7 @@ struct WelcomeView: View {
                     granted: screenRecording,
                     action: onOpenScreenRecording)
 
-                Label("Nothing leaves your Mac. Docky has no network code at all.",
+                Label("Your windows never leave your Mac. Docky only goes online to check for updates.",
                       systemImage: "lock.fill")
                     .font(.caption)
                     .foregroundStyle(.secondary)

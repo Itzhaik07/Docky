@@ -97,7 +97,7 @@ enum DebugRender {
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 460, height: 900),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = NSHostingView(
-            rootView: PreviewsTab(prefs: .shared).frame(height: 900))
+            rootView: GeneralTab(prefs: .shared).frame(height: 900))
         window.setFrameOrigin(offscreen)
         window.orderFrontRegardless()
         try? await Task.sleep(for: .milliseconds(400))

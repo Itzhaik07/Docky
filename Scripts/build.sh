@@ -20,8 +20,8 @@ cd "$(dirname "$0")/.."
 
 APP_NAME="Docky"
 BUNDLE_ID="com.itzhaik07.docky"
-VERSION="0.2.4"
-BUILD_NUMBER="6"
+VERSION="0.3.0"
+BUILD_NUMBER="7"
 CONFIG="release"
 OUT="build"
 APP="$OUT/$APP_NAME.app"
@@ -73,6 +73,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleVersion</key><string>$BUILD_NUMBER</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
+  <key>DockyRepository</key><string>Itzhaik07/Docky</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>NSHumanReadableCopyright</key><string>Free and open source.</string>
   <key>NSSupportsAutomaticTermination</key><false/>

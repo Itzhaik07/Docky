@@ -5,6 +5,7 @@ import ServiceManagement
 @main
 struct DockyApp {
     static func main() {
+        if CommandLine.arguments.contains("--update") { Updater.runFromCommandLine() }
         let app = NSApplication.shared
         #if DEBUG
         if DebugRender.isActive { DebugRender.run(); return }
@@ -64,6 +65,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Accessibility at all.
         applyPreferences()
         observePreferences()
+
+        UpdateController.shared.isBusy = { [weak self] in
+            guard let self else { return false }
+            return self.previewPanel.isVisible || self.folderPanel.isVisible
+                || self.switcher.isOpen || (self.settingsWindow?.isVisible ?? false)
+        }
+        UpdateController.shared.start()
+        observeUpdates()
 
         if AXIsProcessTrusted() {
             startWatching()
@@ -206,6 +215,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.observePreferences()
             }
         }
+    }
+
+    /// Keeps the menu bar icon's dot in step with whether an update waits.
+    private func observeUpdates() {
+        let waiting = withObservationTracking {
+            UpdateController.shared.available != nil
+        } onChange: { [weak self] in
+            DispatchQueue.main.async { self?.observeUpdates() }
+        }
+        statusItem?.button?.image = Self.statusGlyph(badge: waiting)
+        statusItem?.button?.toolTip = waiting ? "Docky: update available" : "Docky"
+    }
+
+    @objc private func checkForUpdates() {
+        Task { await UpdateController.shared.checkFromMenu() }
     }
 
     // MARK: - Settings window
@@ -384,7 +408,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// traffic-light cutouts floating over a dock bar — as a **template**
     /// image, so it adapts to light/dark menu bars and tinting like a native
     /// citizen instead of dropping a full-color bitmap in the menu bar.
-    private static func statusGlyph() -> NSImage {
+    private static func statusGlyph(badge: Bool = false) -> NSImage {
         let size = NSSize(width: 18, height: 16)
         let image = NSImage(size: size, flipped: false) { rect in
             NSColor.black.setFill()
@@ -404,7 +428,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 NSBezierPath(ovalIn: NSRect(x: 4.6 + CGFloat(i) * 2.6, y: 11.6,
                                             width: 1.4, height: 1.4)).fill()
             }
+            if badge {
+                // Punch a ring out of the card so the dot reads at this size.
+                NSBezierPath(ovalIn: NSRect(x: 10.5, y: 8.5, width: 7.5, height: 7.5)).fill()
+            }
             NSGraphicsContext.current?.compositingOperation = .sourceOver
+            if badge { NSBezierPath(ovalIn: NSRect(x: 12, y: 10, width: 5, height: 5)).fill() }
             return true
         }
         image.isTemplate = true
@@ -421,7 +450,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         guard statusItem == nil else { return }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.image = Self.statusGlyph()
+        item.button?.image = Self.statusGlyph(badge: UpdateController.shared.available != nil)
         item.button?.toolTip = "Docky"
 
         let menu = NSMenu()
@@ -465,6 +494,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                               action: #selector(openWelcome), keyEquivalent: "")
         help.target = self
         menu.addItem(help)
+
+        let release = UpdateController.shared.available
+        let update = NSMenuItem(title: release.map { "Update to Docky \($0.version)…" }
+                                    ?? "Check for Updates…",
+                                action: #selector(checkForUpdates), keyEquivalent: "")
+        update.target = self
+        menu.addItem(update)
         menu.addItem(.separator())
 
         let quit = NSMenuItem(title: "Quit Docky",

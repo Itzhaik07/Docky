@@ -23,6 +23,7 @@ final class Switcher {
     private var panel: NSPanel?
     private var hosting: NSHostingView<SwitcherStrip>?
     private var engaged = false
+    var isOpen: Bool { engaged }
 
     /// Session identity. Every await in the engage Task re-checks this — a
     /// shared bool is not enough, because a *previous* session's Task resuming

@@ -316,6 +316,7 @@ struct AppsTab: View {
 
 struct GeneralTab: View {
     @Bindable var prefs: Preferences
+    private let updates = UpdateController.shared
     @State private var axGranted = AXIsProcessTrusted()
     @State private var screenGranted = CGPreflightScreenCaptureAccess()
 
@@ -342,12 +343,31 @@ struct GeneralTab: View {
             } header: {
                 Text("Permissions")
             } footer: {
-                Text("Accessibility reads which Dock icon you hover and lists windows. Screen Recording captures thumbnails, only while previews or the switcher are open. Nothing leaves your Mac — there is no network code in this app.")
+                Text("Accessibility reads which Dock icon you hover and lists windows. Screen Recording captures thumbnails, only while previews or the switcher are open. Your windows never leave your Mac.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 
             Section {
                 Toggle("Open at login", isOn: $prefs.launchAtLogin)
+            }
+
+            Section {
+                Toggle("Check for updates every day", isOn: $prefs.checkForUpdates)
+                Toggle("Install updates automatically", isOn: $prefs.installUpdates)
+                    .disabled(!prefs.checkForUpdates)
+                LabeledContent(updateStatus) {
+                    if updates.available != nil {
+                        Button("Update and Restart") { Task { await updates.install() } }
+                    } else {
+                        Button("Check Now") { Task { await updates.check() } }
+                            .disabled(updates.state == .checking || updates.state == .installing)
+                    }
+                }
+            } header: {
+                Text("Updates")
+            } footer: {
+                Text("Checks Docky's page on GitHub. That is the only time Docky goes online. Only updates signed by the same developer are installed.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
 
             Section {
@@ -378,6 +398,17 @@ struct GeneralTab: View {
                         "x-apple.systempreferences:com.apple.preference.security?\(anchor)")!)
                 }
             }
+        }
+    }
+
+    private var updateStatus: String {
+        switch updates.state {
+        case .idle: "Docky \(Updater.currentVersion)"
+        case .checking: "Checking…"
+        case .upToDate: "Docky \(Updater.currentVersion) is the latest version"
+        case .installing: "Installing…"
+        case .available(let release): "Docky \(release.version) is available"
+        case .failed(let reason): reason
         }
     }
 

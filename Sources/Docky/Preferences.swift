@@ -144,6 +144,12 @@ public final class Preferences {
 
     public var launchAtLogin: Bool = false { didSet { save("launchAtLogin", launchAtLogin) } }
 
+    /// Ask GitHub once a day whether there is a newer version.
+    public var checkForUpdates: Bool = true { didSet { save("checkForUpdates", checkForUpdates) } }
+
+    /// Install a found update without asking, while Docky isn't in use.
+    public var installUpdates: Bool = false { didSet { save("installUpdates", installUpdates) } }
+
     /// Whether the welcome walkthrough has been completed. Kept out of
     /// resetToDefaults on purpose — resetting your settings shouldn't
     /// re-introduce you to the app.
@@ -245,6 +251,8 @@ public final class Preferences {
         animatePanel = bool("animatePanel", true)
 
         launchAtLogin = bool("launchAtLogin", false)
+        checkForUpdates = bool("checkForUpdates", true)
+        installUpdates = bool("installUpdates", false)
         hasSeenWelcome = bool("hasSeenWelcome", false)
         blurredBundleIDs = defaults.stringArray(forKey: "blurredBundleIDs") ?? []
 
@@ -299,6 +307,8 @@ public final class Preferences {
         peekEnabled = true
         peekDelay = 0.6
         blurredBundleIDs = []
+        checkForUpdates = true
+        installUpdates = false
         loading = false
         for key in ["previewsEnabled", "thumbnailSize", "hideDelay",
                     "switcherEnabled", "switcherModifier", "appCycleEnabled", "previewLayout",
@@ -308,6 +318,7 @@ public final class Preferences {
                     "excludedBundleIDs", "panelOpacity", "cornerRadius", "accentSource",
                     "windowSort", "includeMinimized",
                     "includeElsewhere", "livePreviews", "peekStyle",
+                    "checkForUpdates", "installUpdates",
                     "clickRaisesApp", "previewHotkeyEnabled", "appLayouts",
                     ] {
             defaults.removeObject(forKey: key)

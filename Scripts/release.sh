@@ -24,6 +24,19 @@ VERSION="${1:-}"
 OUT="dist"
 ZIP="$OUT/$APP_NAME-$VERSION.zip"
 
+[[ "$VERSION" =~ ^[0-9]+(\.[0-9]+)+$ ]] || { echo "not a version number: $VERSION" >&2; exit 1; }
+
+# Installed copies only accept updates signed with this certificate.
+IDENTITY="${DOCKY_SIGN_IDENTITY:-Detent Local Dev}"
+security find-identity -p codesigning | grep -q "\"$IDENTITY\"" \
+    || { echo "signing certificate not found: installed copies would refuse this update" >&2; exit 1; }
+
+# The app reports the version in build.sh, and that is what the updater compares.
+if ! grep -q "^VERSION=\"$VERSION\"" Scripts/build.sh; then
+  BUILD=$(( $(sed -n 's/^BUILD_NUMBER="\(.*\)"/\1/p' Scripts/build.sh) + 1 ))
+  sed -i '' -e "s/^VERSION=.*/VERSION=\"$VERSION\"/" -e "s/^BUILD_NUMBER=.*/BUILD_NUMBER=\"$BUILD\"/" Scripts/build.sh
+fi
+
 echo "==> Building $APP_NAME $VERSION"
 ./Scripts/build.sh >/dev/null
 [ -d "build/$APP_NAME.app" ] || { echo "build produced no app" >&2; exit 1; }
@@ -32,7 +45,7 @@ rm -rf "$OUT"; mkdir -p "$OUT"
 
 echo "==> Packaging"
 # ditto preserves the bundle's signature and resource forks; `zip` does not.
-ditto -c -k --keepParent "build/$APP_NAME.app" "$ZIP"
+ditto -c -k --norsrc --keepParent "build/$APP_NAME.app" "$ZIP"
 
 SHA=$(shasum -a 256 "$ZIP" | awk '{print $1}')
 SIZE=$(du -h "$ZIP" | awk '{print $1}')
@@ -58,7 +71,7 @@ cat > "$OUT/RELEASE_NOTES.md" <<NOTES
    Prefer the terminal? \`xattr -d com.apple.quarantine /Applications/$APP_NAME.app\`
 
 4. Grant the permissions it asks for. $APP_NAME reads only what it needs and
-   sends nothing anywhere — there is no network code in it.
+   only goes online to check for updates.
 
 Building from source avoids the Gatekeeper step entirely:
 \`\`\`bash
@@ -77,3 +90,6 @@ echo "==> Done"
 echo "    $ZIP  ($SIZE)"
 echo "    sha256: $SHA"
 echo "    notes:  $OUT/RELEASE_NOTES.md"
+echo
+echo "To publish (installed copies will offer it within a day):"
+echo "    git push && gh release create v$VERSION $ZIP --title \"$APP_NAME $VERSION\" --notes-file $OUT/RELEASE_NOTES.md"

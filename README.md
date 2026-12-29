@@ -25,13 +25,19 @@ Hover a Dock icon and Docky shows you that app's windows — live thumbnails, in
 - **Everything is live** — every setting applies instantly. Nothing ever asks you to restart the app, and nothing accumulates staleness that only a relaunch clears.
 - **Bounded and honest** — thumbnails live in a cost-capped cache that evicts under memory pressure. When the pointer leaves, the panel goes away. When an app has no windows, there is no panel.
 
+## Updates
+
+Docky asks GitHub once a day whether there is a new version. If there is, its menu bar icon gets a dot and the menu offers the update. Nothing is installed until you say so, unless you turn on **Install updates automatically** in Settings ▸ General. You can turn the daily check off there too, or use **Check for Updates…** in the menu at any time.
+
+Only updates signed with the same certificate as the copy you have are installed, so a build you signed yourself can't install the official ones.
+
 ## Requirements
 
 - macOS 14 (Sonoma) or later, Apple Silicon or Intel
 - **Accessibility** permission — how Docky knows which Dock icon you're hovering and what windows exist
 - **Screen Recording** permission — for the window thumbnails; without it you get placeholders
 
-Nothing leaves your Mac. There is no network code in this app.
+Your windows never leave your Mac. The only time Docky goes online is to check GitHub for a new version.
 
 ## Install
 
