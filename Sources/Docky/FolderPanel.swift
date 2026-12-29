@@ -30,9 +30,6 @@ final class FolderPanel {
 
     var isVisible: Bool { panel?.isVisible ?? false }
 
-    /// Fired whenever this panel appears or disappears.
-    var onVisibilityChange: (() -> Void)?
-
     /// Guards against a slow listing landing after the pointer moved on.
     private var generation = 0
 
@@ -90,7 +87,6 @@ final class FolderPanel {
             overflow: overflow,
             state: state,
             onOpen: { [weak self] fileURL in
-                DockKeeper.shared.restoreBeforeActivating()
                 NSWorkspace.shared.open(fileURL)
                 self?.hide()
             },
@@ -142,13 +138,11 @@ final class FolderPanel {
         panel.orderFrontRegardless()
 
         self.iconFrame = iconFrame
-        onVisibilityChange?()
         startDismissWatch()
     }
 
     func hide() {
         generation += 1
-        let wasVisible = panel?.isVisible ?? false
         panel?.orderOut(nil)
         shownURL = nil
         dismissTimer?.invalidate()
@@ -159,7 +153,6 @@ final class FolderPanel {
                                        state: .empty, onOpen: { _ in },
                                        onReveal: {}, onGrantAccess: {},
                                        isTrash: false, onEmptyTrash: {})
-        if wasVisible { onVisibilityChange?() }
     }
 
     private func startDismissWatch() {

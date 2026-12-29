@@ -65,6 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Accessibility at all.
         applyPreferences()
         observePreferences()
+        DockKeeper.repairAfterOldVersion()
 
         UpdateController.shared.isBusy = { [weak self] in
             guard let self else { return false }
@@ -97,11 +98,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    func applicationWillTerminate(_ notification: Notification) {
-        // Never leave the user's Dock pinned because we quit mid-hover.
-        DockKeeper.shared.restoreNow()
-    }
-
     private func startWatching() {
         dockWatcher.onHoverChange = { [weak self] item in
             self?.hoverChanged(item)
@@ -111,19 +107,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         previewPanel.onAutoDismiss = { [weak self] in
             self?.hoverGeneration += 1
         }
-        // Dock auto-hide suppression is global, so it must be reconciled from
-        // whether ANY panel is on screen — not paired per panel, which broke
-        // as soon as there were two of them.
-        let syncDock: () -> Void = { [weak self] in
-            guard let self else { return }
-            DockKeeper.shared.sync(
-                anyPanelVisible: self.previewPanel.isVisible || self.folderPanel.isVisible)
-        }
         previewPanel.onVisibilityChange = { [weak self] in
-            syncDock()
             self?.switcherTap.setPreviewPanelUp(self?.previewPanel.isVisible ?? false)
         }
-        folderPanel.onVisibilityChange = syncDock
         dockWatcher.start()
 
 
@@ -295,7 +281,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard generation == self.hoverGeneration else { return }
             let windows = await Preferences.shared.windows(for: pid)
             guard generation == self.hoverGeneration, !windows.isEmpty else { return }
-            DockKeeper.shared.restoreBeforeActivating()
             previewPanel.showCentered(app: app, windows: windows)
             Feedback.shared.glide()
         }

@@ -53,7 +53,6 @@ final class PreviewPanel {
     func pick(_ number: Int) {
         let index = number - 1
         guard shownWindows.indices.contains(index), let app = shownApp else { return }
-        DockKeeper.shared.restoreBeforeActivating()
         WindowActions.focus(shownWindows[index].id, app: app)
         if Preferences.shared.clickRaisesApp { app.activate() }
         Feedback.shared.commit()
@@ -116,7 +115,7 @@ final class PreviewPanel {
     var onAutoDismiss: (() -> Void)?
 
     /// Fired whenever this panel appears or disappears, so the owner can
-    /// reconcile global state (currently the Dock auto-hide suppression).
+    /// reconcile global state.
     var onVisibilityChange: (() -> Void)?
 
     #if DEBUG
@@ -219,15 +218,12 @@ final class PreviewPanel {
                 self?.cardHover(id, hovering: hovering, app: app, windows: windows)
             },
             onQuit: { [weak self] in
-                DockKeeper.shared.restoreBeforeActivating()
                 app.terminate(); self?.hide()
             },
             onHide: { [weak self] in
-                DockKeeper.shared.restoreBeforeActivating()
                 app.hide(); self?.hide()
             },
             onNewWindow: { [weak self] in
-                DockKeeper.shared.restoreBeforeActivating()
                 // The universal "new window" gesture: reactivate the app and
                 // send Cmd-N to it. Works for anything with a File > New.
                 app.activate()
@@ -235,10 +231,6 @@ final class PreviewPanel {
                 self?.hide()
             },
             onSelect: { [weak self] id in
-                // Let the Dock resume auto-hiding BEFORE the app comes
-                // forward, or it lays out for the Dock-occupied screen and
-                // keeps that size afterwards.
-                DockKeeper.shared.restoreBeforeActivating()
                 // Option-click opens a NEW window of the app instead of
                 // focusing the one you clicked.
                 if NSEvent.modifierFlags.contains(.option) {
@@ -357,7 +349,6 @@ final class PreviewPanel {
         self.shownApp = app
         if !dockFrame.isEmpty { self.shownDockFrame = dockFrame }
         self.iconFrame = iconFrame
-        DockKeeper.shared.keepRevealed()
         onVisibilityChange?()
         startDismissWatch()
         startLiveUpdates()
@@ -403,9 +394,6 @@ final class PreviewPanel {
         Feedback.shared.commit()
         switch action {
         case .fill, .left, .right:
-            // Give the Dock its space back first, or the window is fitted
-            // around a Dock that is about to slide away.
-            DockKeeper.shared.restoreBeforeActivating()
             hide()
             Task {
                 try? await Task.sleep(for: .milliseconds(120))
@@ -414,7 +402,6 @@ final class PreviewPanel {
                 WindowActions.focus(window.id, app: app)
             }
         case .fullScreen:
-            DockKeeper.shared.restoreBeforeActivating()
             WindowActions.focus(window.id, app: app)
             WindowActions.toggleFullScreen(window.id)
             hide()
