@@ -27,7 +27,7 @@ ZIP="$OUT/$APP_NAME-$VERSION.zip"
 [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+)+$ ]] || { echo "not a version number: $VERSION" >&2; exit 1; }
 
 # Installed copies only accept updates signed with this certificate.
-IDENTITY="${DOCKY_SIGN_IDENTITY:-Detent Local Dev}"
+IDENTITY="${DOCKY_SIGN_IDENTITY:-Docky}"
 security find-identity -p codesigning | grep -q "\"$IDENTITY\"" \
     || { echo "signing certificate not found: installed copies would refuse this update" >&2; exit 1; }
 

@@ -6,14 +6,11 @@
 #   Scripts/build.sh --install    also copy to /Applications and relaunch
 #   Scripts/build.sh --run        build, then launch from ./build
 #
-# Signing: uses the "Detent Local Dev" self-signed certificate if present. That
-# identity name is arbitrary and predates the app being renamed — what matters
-# is that it stays the SAME certificate, since the permission grant is keyed to it.
-# That identity is what keeps the Input Monitoring grant alive across
-# rebuilds — ad-hoc signing derives the app's identity from the binary's
-# contents, so every rebuild looks like a brand-new app to macOS and the
-# permission has to be granted again. Set DOCKY_SIGN_IDENTITY to override
-# (e.g. a Developer ID for release builds).
+# Signing: uses the self-signed "Docky" certificate if present. It must stay
+# the SAME certificate: macOS ties the Accessibility and Screen Recording
+# grants to it, and installed copies only accept updates signed with it.
+# Without it the build is signed ad hoc, which works but needs the permissions
+# granted again after every rebuild. Set DOCKY_SIGN_IDENTITY to use your own.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -25,7 +22,7 @@ BUILD_NUMBER="7"
 CONFIG="release"
 OUT="build"
 APP="$OUT/$APP_NAME.app"
-IDENTITY="${DOCKY_SIGN_IDENTITY:-Detent Local Dev}"
+IDENTITY="${DOCKY_SIGN_IDENTITY:-Docky}"
 
 INSTALL=0
 RUN=0
@@ -83,11 +80,11 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 
 echo "==> Signing as \"$IDENTITY\""
-if security find-identity -p codesigning 2>/dev/null | grep -q "$IDENTITY"; then
+if security find-identity -p codesigning 2>/dev/null | grep -q "\"$IDENTITY\""; then
   codesign --force --options runtime --sign "$IDENTITY" "$APP"
 else
   echo "    identity not found — falling back to ad-hoc."
-  echo "    (Input Monitoring will need re-granting after each rebuild.)"
+  echo "    (Permissions will need re-granting after each rebuild.)"
   codesign --force --sign - "$APP"
 fi
 codesign -d -r- "$APP" 2>&1 | grep designated || true
