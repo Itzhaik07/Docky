@@ -53,6 +53,9 @@ echo "==> Assembling $APP"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/$APP_NAME"
+# Debug symbols carry the full path of this folder, and so the builder's
+# username. Nothing at runtime needs them.
+[ "$CONFIG" = "release" ] && strip -S "$APP/Contents/MacOS/$APP_NAME"
 [ -f Assets/AppIcon.icns ] && cp Assets/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp Sounds/*.wav "$APP/Contents/Resources/" 2>/dev/null || true
 

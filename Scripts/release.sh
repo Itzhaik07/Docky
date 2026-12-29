@@ -41,6 +41,11 @@ echo "==> Building $APP_NAME $VERSION"
 ./Scripts/build.sh >/dev/null
 [ -d "build/$APP_NAME.app" ] || { echo "build produced no app" >&2; exit 1; }
 
+# Never ship the path (and username) of the Mac it was built on.
+if grep -rqaF "$HOME" "build/$APP_NAME.app"; then
+  echo "the app contains $HOME: not packaging it" >&2; exit 1
+fi
+
 rm -rf "$OUT"; mkdir -p "$OUT"
 
 echo "==> Packaging"
@@ -75,7 +80,7 @@ cat > "$OUT/RELEASE_NOTES.md" <<NOTES
 
 Building from source avoids the Gatekeeper step entirely:
 \`\`\`bash
-git clone <repo-url> && cd $APP_NAME && ./Scripts/build.sh --install
+git clone https://github.com/Itzhaik07/Docky.git && cd $APP_NAME && ./Scripts/build.sh --install
 \`\`\`
 
 ### Checksum
