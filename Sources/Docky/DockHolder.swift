@@ -23,6 +23,8 @@ final class DockHolder {
 
     private var owners: Set<ObjectIdentifier> = []
     private var tap: DockTap?
+    private var zone: CGRect = .zero
+    private var releasedAt: Date = .distantPast
 
     private init() {}
 
@@ -45,8 +47,8 @@ final class DockHolder {
         let screen = DockGap.screen(for: icon)
         prepare()
         owners.insert(ObjectIdentifier(owner))
-        let zone = Self.zone(dock: dock.isEmpty ? icon : dock,
-                             side: DockGap.side(of: icon, on: screen.frame), screen: screen.frame)
+        zone = Self.zone(dock: dock.isEmpty ? icon : dock,
+                         side: DockGap.side(of: icon, on: screen.frame), screen: screen.frame)
         // Events count from the top of the primary screen, AppKit from its bottom.
         let top = NSScreen.screens.first?.frame.maxY ?? 0
         tap?.hold(zone: CGRect(x: zone.minX, y: top - zone.maxY, width: zone.width, height: zone.height))
@@ -54,7 +56,16 @@ final class DockHolder {
 
     func release(_ owner: AnyObject) {
         guard owners.remove(ObjectIdentifier(owner)) != nil, owners.isEmpty else { return }
+        releasedAt = Date()
         tap?.release()
+    }
+
+    /// True when a hover the Dock has just reported is left over from a hold.
+    /// Catching up, it names the old icon once more after the pointer has
+    /// gone, and believing it made the closed panel flash back up.
+    var hoverIsStale: Bool {
+        Date().timeIntervalSince(releasedAt) < 1
+            && !zone.insetBy(dx: -4, dy: -4).contains(NSEvent.mouseLocation)
     }
 
     /// Where the Dock should keep hearing about the pointer: its strip, out to

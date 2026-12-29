@@ -286,7 +286,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func hoverChanged(_ item: DockWatcher.HoveredItem?) {
+    private func hoverChanged(_ reported: DockWatcher.HoveredItem?) {
+        let item = DockHolder.shared.hoverIsStale ? nil : reported
         hideWorkItem?.cancel()
         hideWorkItem = nil
         hoverDelayWork?.cancel()
