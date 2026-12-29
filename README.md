@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="Assets/AppIcon.iconset/icon_256x256.png" width="128" alt="Docky icon">
+  <img src="Assets/icon.png" width="128" alt="Docky icon">
 </p>
 
 <h1 align="center">Docky</h1>
@@ -41,7 +41,11 @@ Your windows never leave your Mac. The only time Docky goes online is to check G
 
 ## Install
 
-For now, build from source (a signed, notarized download is planned):
+1. Download the zip from the [latest release](https://github.com/Itzhaik07/Docky/releases/latest), unzip it, and drag **Docky** to your Applications folder.
+2. The first time you open it, macOS says it can't check the app, because it isn't notarized. Open **System Settings ▸ Privacy & Security**, scroll down, and click **Open Anyway**. You only do this once.
+3. Grant the two permissions Docky asks for, then hover something in your Dock.
+
+Or build it from source:
 
 ```bash
 git clone https://github.com/Itzhaik07/Docky.git
