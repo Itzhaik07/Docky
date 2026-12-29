@@ -5,8 +5,8 @@ import AppKit
 /// Those versions switched the Dock's auto-hide off while a preview was up,
 /// so the Dock wouldn't slide away under it. But a Dock that isn't hiding
 /// claims screen space: macOS moved and resized every window that touched its
-/// edge, on every hover. Nothing holds the Dock open without that side
-/// effect, so Docky now leaves the Dock alone. Don't bring it back.
+/// edge, on every hover. `DockHolder` keeps the Dock out without touching the
+/// setting. Don't bring this back.
 ///
 /// If an old version crashed mid-hover, its marker is still in UserDefaults
 /// and auto-hide is still off. Turn it back on, once.

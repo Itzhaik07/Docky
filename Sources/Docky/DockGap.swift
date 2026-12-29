@@ -10,6 +10,24 @@ enum DockGap {
 
     enum Side { case left, right, bottom }
 
+    /// The screen an icon belongs to. Usually the pointer reaches an
+    /// auto-hiding Dock before it has slid out, and then every icon is still
+    /// just OFF the screen, so this asks for the nearest, not the containing.
+    static func screen(for icon: CGRect) -> NSScreen {
+        let screens = NSScreen.screens
+        return nearest(to: icon, among: screens.map(\.frame)).map { screens[$0] }
+            ?? NSScreen.main ?? screens[0]
+    }
+
+    nonisolated static func nearest(to icon: CGRect, among screens: [CGRect]) -> Int? {
+        func distance(_ s: CGRect) -> CGFloat {
+            let dx = max(s.minX - icon.midX, 0, icon.midX - s.maxX)
+            let dy = max(s.minY - icon.midY, 0, icon.midY - s.maxY)
+            return hypot(dx, dy)
+        }
+        return screens.indices.min { distance(screens[$0]) < distance(screens[$1]) }
+    }
+
     /// Which screen edge the Dock hugs: the icon's nearest one.
     nonisolated static func side(of icon: CGRect, on screen: CGRect) -> Side {
         let left = icon.minX - screen.minX, right = screen.maxX - icon.maxX

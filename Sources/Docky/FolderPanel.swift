@@ -65,6 +65,8 @@ final class FolderPanel {
 
     private func present(_ listing: Listing, folder url: URL, title: String,
                          nearIconFrame iconFrame: CGRect, dockFrame: CGRect) {
+        // Before any drawing: see DockHolder.
+        DockHolder.shared.hold(for: self, icon: iconFrame, dock: dockFrame)
         let entries: [Entry]
         let overflow: Int
         let state: FolderGrid.State
@@ -127,8 +129,7 @@ final class FolderPanel {
 
         // Same placement rules as the preview panel: clear the icon and the
         // whole Dock strip, clamped to the visible frame.
-        let screen = NSScreen.screens.first { $0.frame.intersects(iconFrame) }
-            ?? NSScreen.main ?? NSScreen.screens[0]
+        let screen = DockGap.screen(for: iconFrame)
         let size = hosting?.fittingSize ?? .zero
         let origin = DockGap.origin(
             size: size, icon: iconFrame, dock: dockFrame,
@@ -144,6 +145,7 @@ final class FolderPanel {
     func hide() {
         generation += 1
         panel?.orderOut(nil)
+        DockHolder.shared.release(self)
         shownURL = nil
         dismissTimer?.invalidate()
         dismissTimer = nil

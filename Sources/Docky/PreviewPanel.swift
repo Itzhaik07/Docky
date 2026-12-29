@@ -153,6 +153,13 @@ final class PreviewPanel {
     func show(app: NSRunningApplication, windows: [WindowSnapshot],
               nearIconFrame iconFrame: CGRect, dockFrame: CGRect = .zero,
               summonedByKeyboard: Bool = false) {
+        // Before any drawing: see DockHolder.
+        if summonedByKeyboard {
+            DockHolder.shared.release(self)
+        } else {
+            DockHolder.shared.hold(for: self, icon: iconFrame,
+                                   dock: dockFrame.isEmpty ? shownDockFrame : dockFrame)
+        }
         let sameApp = shownPID == app.processIdentifier && (panel?.isVisible ?? false)
         if !sameApp { scrollSelection = -1 }
         // A hover re-using the panel makes it hover-owned again: clear the
@@ -168,8 +175,7 @@ final class PreviewPanel {
         }
         shownPID = app.processIdentifier
 
-        let screen = NSScreen.screens.first { $0.frame.intersects(iconFrame) }
-            ?? NSScreen.main ?? NSScreen.screens[0]
+        let screen = DockGap.screen(for: iconFrame)
         let side = DockGap.side(of: iconFrame, on: screen.frame)
 
         // Layout: match the Dock unless overridden. A side Dock gets a
@@ -526,6 +532,7 @@ final class PreviewPanel {
         anchoredOrigin = nil
         interactionGraceUntil = .distantPast
         scrollSelection = 0
+        DockHolder.shared.release(self)
         if wasVisible { onVisibilityChange?() }
         dismissTimer?.invalidate()
         dismissTimer = nil

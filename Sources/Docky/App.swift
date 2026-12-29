@@ -111,7 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.switcherTap.setPreviewPanelUp(self?.previewPanel.isVisible ?? false)
         }
         dockWatcher.start()
-
+        DockHolder.shared.prepare()
 
         // Touch Recency so it seeds and starts observing before first use,
         // and begin tracking which window is focused (not just which app).

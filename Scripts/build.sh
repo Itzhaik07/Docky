@@ -17,8 +17,8 @@ cd "$(dirname "$0")/.."
 
 APP_NAME="Docky"
 BUNDLE_ID="com.itzhaik07.docky"
-VERSION="0.3.1"
-BUILD_NUMBER="8"
+VERSION="0.3.2"
+BUILD_NUMBER="9"
 CONFIG="release"
 OUT="build"
 APP="$OUT/$APP_NAME.app"
@@ -95,6 +95,8 @@ codesign -d -r- "$APP" 2>&1 | grep designated || true
 if [ "$INSTALL" = "1" ]; then
   echo "==> Installing to /Applications"
   pkill -x "$APP_NAME" 2>/dev/null || true
+  # Opening it while the old copy is still quitting fails with error -600.
+  for _ in $(seq 1 50); do pgrep -x "$APP_NAME" >/dev/null || break; sleep 0.1; done
   rm -rf "/Applications/$APP_NAME.app"
   cp -R "$APP" "/Applications/$APP_NAME.app"
   # -g: never pull focus from whatever is in front.
